@@ -64,9 +64,13 @@ class Unit {
         }
     }
 
-    updateMorale(damage) {
-        // Reduz moral baseado no dano recebido e experiência
-        const moraleLoss = (damage / this.health) * 100 * (1 - this.experience * 0.5);
+    updateMorale(damage, healthBefore = this.health) {
+        // Reduz moral baseado no dano recebido e experiência.
+        // Usa a vida *antes* do tiro (healthBefore) para não dividir por 0/negativo
+        // quando o disparo mata — o que, no cálculo antigo, podia até subir a moral.
+        // Liderança alta amortece a perda de moral (até 25%).
+        const base = Math.max(healthBefore, 1);
+        const moraleLoss = (damage / base) * 100 * (1 - this.experience * 0.5) * (1 - this.leadership * 0.25);
         this.morale = Math.max(0, this.morale - moraleLoss);
 
         // Unidades com baixa moral têm penalidades
@@ -77,19 +81,31 @@ class Unit {
     }
 
     useAmmo(amount) {
+        // Só falha quando já não resta munição; o último tiro é válido e deixa a munição em 0.
+        if (this.ammo <= 0) return false;
         this.ammo = Math.max(0, this.ammo - amount);
-        return this.ammo > 0;
+        return true;
     }
 
-    canMove(newX, newY, map) {
-        if (newX < 0 || newX >= map.width || newY < 0 || newY >= map.height) return false;
+    // Valida um movimento e informa o motivo quando não é permitido.
+    // `units` (opcional) é a lista de todas as unidades, usada para impedir dois no mesmo tile.
+    moveCheck(newX, newY, map, units = []) {
+        if (newX < 0 || newX >= map.width || newY < 0 || newY >= map.height) {
+            return { ok: false, reason: 'Fora do mapa.' };
+        }
+        if (newX === this.x && newY === this.y) {
+            return { ok: false, reason: 'A unidade já está nessa posição.' };
+        }
 
         const distance = Math.abs(newX - this.x) + Math.abs(newY - this.y);
         const terrain = map.terrain[newY][newX];
 
         // Check movement restrictions based on terrain and unit state
-        if (terrain === 'river') return false;
-        if (terrain === 'house' && this.type === 'artillery') return false;
+        if (terrain === 'river') return { ok: false, reason: 'O rio é intransponível.' };
+        if (terrain === 'house' && this.type === 'artillery') return { ok: false, reason: 'Artilharia não ocupa casas.' };
+        if (units.some(u => u !== this && u.x === newX && u.y === newY)) {
+            return { ok: false, reason: 'Posição ocupada por outra unidade.' };
+        }
 
         // Modificadores de movimento baseados no estado
         let effectiveMoveRange = this.moveRange;
@@ -97,11 +113,16 @@ class Unit {
         if (this.energyState === 'tired') effectiveMoveRange *= 0.7;
         if (this.energyState === 'exhausted') effectiveMoveRange *= 0.5;
 
-        return distance <= effectiveMoveRange;
+        if (distance > effectiveMoveRange) return { ok: false, reason: 'Fora do alcance de movimento.' };
+        return { ok: true };
+    }
+
+    canMove(newX, newY, map, units = []) {
+        return this.moveCheck(newX, newY, map, units).ok;
     }
 
     attack(target) {
-        if (!this.useAmmo(10)) return false; // Não tem munição suficiente
+        if (!this.useAmmo(10)) return { fired: false, damage: 0, killed: false }; // Sem munição
 
         let damage = this.damage;
 
@@ -114,11 +135,12 @@ class Unit {
         if (this.isVeteran) damage *= 1.2;
         damage *= (1 + this.experience * 0.3);
 
-        // Aplica o dano
+        // Aplica o dano; a moral usa a vida de antes do tiro.
+        const healthBefore = target.health;
         target.health -= damage;
-        target.updateMorale(damage);
+        target.updateMorale(damage, healthBefore);
 
-        return target.health <= 0;
+        return { fired: true, damage, killed: target.health <= 0 };
     }
 
     rest() {
@@ -213,3 +235,5 @@ class Unit {
         );
     }
 }
+
+if (typeof module !== 'undefined' && module.exports) module.exports = { Unit };

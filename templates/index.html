@@ -19,7 +19,7 @@
                 <div><span class="section-kicker">TEATRO DE OPERAÇÕES</span><strong id="phase">Fase: Posicionamento</strong></div>
                 <div class="toolbar-actions"><button class="tool-btn" onclick="game.handleZoom(1, 0, 0)" aria-label="Aumentar mapa">+</button><button class="tool-btn" onclick="game.handleZoom(-1, 0, 0)" aria-label="Reduzir mapa">−</button><span class="map-tip">Arraste para mover · roda para ampliar</span></div>
             </div>
-            <div class="map-frame"><canvas id="gameCanvas"></canvas><div class="map-coordinates">GRADE 04—K · CARTA 1:10.000</div></div>
+            <div class="map-frame"><canvas id="gameCanvas"></canvas><div class="map-coordinates">GRADE 04—K · CARTA 1:10.000</div><div id="toast" class="toast" role="status" aria-live="polite"></div></div>
             <div class="map-footer"><div class="legend"><span><i class="legend-dot allies"></i> ALIADOS</span><span><i class="legend-dot germany"></i> ALEMANHA</span><span><i class="legend-flag"></i> OBJETIVO</span></div><div class="map-scale">ESCALA <b>1 quadrícula = 40 m</b></div></div>
             <div class="battle-dock">
                 <div class="dock-block force-block">
@@ -29,7 +29,7 @@
                 </div>
                 <div class="dock-block log-block">
                     <div class="dock-label">REGISTRO DE OPERAÇÃO</div>
-                    <div id="battleLog" class="battle-log"><span class="log-time">00:00</span> Forças posicionadas. Aguardando ordem de avanço.</div>
+                    <div id="battleLog" class="battle-log" aria-live="polite"></div>
                 </div>
                 <div class="dock-block minimap-block">
                     <div class="dock-label">VISÃO GERAL</div>
@@ -45,24 +45,34 @@
                 <button class="pause-control" id="pauseBtn" onclick="game.togglePause()">Pausar operação</button>
             </div>
             <div class="panel-block">
-                <div class="panel-heading"><span class="section-kicker">UNIDADE SELECIONADA</span><span class="unit-id">—</span></div>
+                <div class="panel-heading"><span class="section-kicker">UNIDADE SELECIONADA</span><span class="unit-id" id="unitId">—</span></div>
                 <pre id="unitInfo">Nenhuma unidade selecionada
 
-Clique numa unidade aliada
-para consultar o relatório.</pre>
+Clique numa unidade sua para
+reposicioná-la.</pre>
                 <div class="action-title">ORDENS DISPONÍVEIS</div>
                 <div class="action-grid" id="actions">
                     <button class="action-btn" onclick="game.setAction('move')" disabled><b>MOVER</b><small>deslocamento padrão</small></button>
                     <button class="action-btn" onclick="game.setAction('sneak')" disabled><b>AVANÇO CAUTELOSO</b><small>reduz assinatura</small></button>
-                    <button class="action-btn" onclick="game.setAction('hide')" disabled><b>OCULTAR</b><small>árvore ou abrigo</small></button>
+                    <button class="action-btn" onclick="game.setAction('hide')" disabled><b>OCULTAR</b><small>junto a cobertura</small></button>
                     <button class="action-btn" onclick="game.setAction('defend')" disabled><b>DEFENDER</b><small>reduz dano recebido</small></button>
                     <button class="action-btn action-fire" onclick="game.setAction('shoot')" disabled><b>DISPARAR</b><small>selecione um alvo</small></button>
                 </div>
             </div>
-            <div class="panel-block field-notes"><div class="panel-heading"><span class="section-kicker">NOTAS DE CAMPO</span></div><p>Posicione suas forças na metade azul. Cada bandeira capturada altera o controle do setor.</p><div class="mini-status"><span>POSTOS DE COMANDO</span><b>05</b></div><div class="mini-status"><span>VISIBILIDADE</span><b>LIMITADA</b></div></div>
-            <button class="end-turn" id="endTurn" onclick="game.endTurn()">Encerrar turno <span>→</span></button>
+            <div class="panel-block field-notes"><div class="panel-heading"><span class="section-kicker">NOTAS DE CAMPO</span></div><p id="fieldNotes">Posicionamento: clique numa unidade sua e depois numa posição livre da zona destacada (metade azul) para movê-la.</p><div class="mini-status"><span>POSTOS DE COMANDO</span><b>05</b></div><div class="mini-status"><span>VISIBILIDADE</span><b>LIMITADA</b></div></div>
+            <button class="end-turn" id="endTurn" onclick="game.endTurn()">Concluir posicionamento <span>→</span></button>
         </aside>
     </main>
+    <div id="endOverlay" class="end-overlay" role="dialog" aria-modal="true" aria-labelledby="endTitle" hidden>
+        <div class="end-card">
+            <div class="section-kicker">OPERAÇÃO ENCERRADA</div>
+            <h2 id="endTitle">—</h2>
+            <p id="endReason" class="end-reason"></p>
+            <div id="endStats" class="end-stats"></div>
+            <button class="end-turn end-restart" onclick="location.reload()">Nova operação <span>→</span></button>
+        </div>
+    </div>
+    <script src="/static/js/rules.js"></script>
     <script src="/static/js/map.js"></script>
     <script src="/static/js/units.js"></script>
     <script src="/static/js/game.js"></script>
