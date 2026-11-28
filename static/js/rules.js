@@ -1,4 +1,4 @@
-// Regras puras do jogo (sem DOM). Também carregável em Node: `node --test tests/`.
+// Regras puras do jogo (sem DOM). Também carregável em Node: `node --test tests/*.test.js`.
 const Rules = (() => {
     const COVER_NAMES = { tree: 'árvore', house: 'casa', trench: 'trincheira', crater: 'cratera' };
     const SIDE_NAMES = { Allies: 'Aliados', Germany: 'Alemanha' };

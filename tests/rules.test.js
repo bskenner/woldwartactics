@@ -163,6 +163,18 @@ test('attack informa abate quando a vida chega a 0', () => {
     assert.equal(result.killed, true);
 });
 
+test('moral no abate usa a vida anterior e permanece finita (não sobe)', () => {
+    const shooter = makeUnit('artillery', 0, 0, 'Allies');
+    const target = makeUnit('soldier', 1, 0, 'Germany');
+    target.health = 10;
+    const before = target.morale;
+    const result = shooter.attack(target);
+    assert.equal(result.killed, true);
+    assert.ok(Number.isFinite(target.morale));
+    assert.ok(target.morale <= before);
+    assert.equal(target.morale, 0);
+});
+
 test('liderança alta reduz a perda de moral', () => {
     const low = makeUnit('soldier', 0, 0, 'Allies');
     const high = makeUnit('soldier', 0, 0, 'Allies');

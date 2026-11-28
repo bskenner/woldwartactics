@@ -100,7 +100,6 @@ screenshots/, attached_assets/   imagens de referência do projeto
   avanço cauteloso usa o estado *anterior* da unidade (e não o da ordem atual).
 - Uma unidade oculta continua oculta depois de disparar.
 - O tempo de posicionamento (60 s) é compartilhado entre os dois lados.
-- O dano de moral é calculado com a vida *depois* do tiro (comportamento antigo, mantido).
 - `pyproject.toml` lista Flask-SQLAlchemy, psycopg2, gunicorn e email-validator, mas só Flask
   é usado hoje (gunicorn serve o deploy do Replit).
 - Sem salvar/carregar partida, campanha, som ou multiplayer online.

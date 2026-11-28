@@ -64,10 +64,13 @@ class Unit {
         }
     }
 
-    updateMorale(damage) {
-        // Reduz moral baseado no dano recebido e experiência
+    updateMorale(damage, healthBefore = this.health) {
+        // Reduz moral baseado no dano recebido e experiência.
+        // Usa a vida *antes* do tiro (healthBefore) para não dividir por 0/negativo
+        // quando o disparo mata — o que, no cálculo antigo, podia até subir a moral.
         // Liderança alta amortece a perda de moral (até 25%).
-        const moraleLoss = (damage / this.health) * 100 * (1 - this.experience * 0.5) * (1 - this.leadership * 0.25);
+        const base = Math.max(healthBefore, 1);
+        const moraleLoss = (damage / base) * 100 * (1 - this.experience * 0.5) * (1 - this.leadership * 0.25);
         this.morale = Math.max(0, this.morale - moraleLoss);
 
         // Unidades com baixa moral têm penalidades
@@ -132,9 +135,10 @@ class Unit {
         if (this.isVeteran) damage *= 1.2;
         damage *= (1 + this.experience * 0.3);
 
-        // Aplica o dano
+        // Aplica o dano; a moral usa a vida de antes do tiro.
+        const healthBefore = target.health;
         target.health -= damage;
-        target.updateMorale(damage);
+        target.updateMorale(damage, healthBefore);
 
         return { fired: true, damage, killed: target.health <= 0 };
     }

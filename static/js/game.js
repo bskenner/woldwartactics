@@ -221,7 +221,14 @@ class Game {
         toast.textContent = message;
         toast.classList.add('show');
         clearTimeout(this.toastTimer);
-        this.toastTimer = setTimeout(() => toast.classList.remove('show'), 2600);
+        this.toastTimer = setTimeout(() => this.clearToast(), 2600);
+    }
+
+    clearToast() {
+        clearTimeout(this.toastTimer);
+        this.toastTimer = null;
+        const toast = document.getElementById('toast');
+        if (toast) toast.classList.remove('show');
     }
 
     refreshTurnUi() {
@@ -553,6 +560,7 @@ class Game {
         if (this.gameOver) return;
         this.gameOver = true;
         clearInterval(this.timer);
+        this.clearToast();
         this.selectedUnit = null;
         this.currentAction = null;
         this.disableActions();
