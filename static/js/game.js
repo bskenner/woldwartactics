@@ -302,7 +302,7 @@ class Game {
         switch(this.currentAction) {
             case 'move':
             case 'sneak':
-                if (this.selectedUnit.canMove(x, y, this.map)) {
+                if (this.selectedUnit.canMove(x, y, this.map, this.units)) {
                     this.selectedUnit.state = this.currentAction === 'sneak' ? 'sneaking' : 'normal';
                     this.selectedUnit.x = x;
                     this.selectedUnit.y = y;
@@ -311,7 +311,11 @@ class Game {
                 }
                 break;
             case 'hide':
-                if (this.map.terrain[y][x] === 'tree' || this.map.terrain[y][x] === 'house') {
+                // Só vale com a própria unidade em/ao lado de cobertura; o tile clicado
+                // também precisa ser cobertura e estar colado à unidade.
+                if (Rules.coverNearby(this.map, this.selectedUnit.x, this.selectedUnit.y) &&
+                    Math.max(Math.abs(x - this.selectedUnit.x), Math.abs(y - this.selectedUnit.y)) <= 1 &&
+                    Rules.COVER_NAMES[this.map.terrain[y][x]]) {
                     this.selectedUnit.state = 'hidden';
                 }
                 break;
@@ -321,7 +325,8 @@ class Game {
             case 'shoot':
                 const target = this.units.find(u => u.x === x && u.y === y && u.side !== this.currentPlayer);
                 if (target && distance <= this.selectedUnit.range) {
-                    if (this.selectedUnit.attack(target)) {
+                    const result = this.selectedUnit.attack(target);
+                    if (result.killed) {
                         this.units = this.units.filter(u => u !== target);
                     }
                 }
