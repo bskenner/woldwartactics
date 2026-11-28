@@ -1,0 +1,70 @@
+<!DOCTYPE html>
+<html lang="pt-BR" data-bs-theme="dark">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Frente Ocidental — Sala de Comando</title>
+    <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' fill='%23151b19'/%3E%3Cpath d='M5 6h22v20H5z' fill='none' stroke='%23c49a55'/%3E%3Cpath d='M9 11h14M9 16h14M9 21h9' stroke='%23c49a55'/%3E%3C/svg%3E">
+    <link href="https://cdn.replit.com/agent/bootstrap-agent-dark-theme.min.css" rel="stylesheet">
+    <link href="/static/css/style.css" rel="stylesheet">
+</head>
+<body>
+    <header class="command-header">
+        <div class="brand-lockup"><span class="brand-mark">FW</span><div><div class="eyebrow">OPERAÇÃO 17 · 1917</div><h1>Frente Ocidental</h1></div></div>
+        <div class="header-meta"><span class="connection-dot"></span> LINK DE CAMPO <b>ESTÁVEL</b><span class="header-divider"></span><span>SETOR ARGONNE</span></div>
+    </header>
+    <main class="command-shell">
+        <section class="map-column">
+            <div class="map-toolbar">
+                <div><span class="section-kicker">TEATRO DE OPERAÇÕES</span><strong id="phase">Fase: Posicionamento</strong></div>
+                <div class="toolbar-actions"><button class="tool-btn" onclick="game.handleZoom(1, 0, 0)" aria-label="Aumentar mapa">+</button><button class="tool-btn" onclick="game.handleZoom(-1, 0, 0)" aria-label="Reduzir mapa">−</button><span class="map-tip">Arraste para mover · roda para ampliar</span></div>
+            </div>
+            <div class="map-frame"><canvas id="gameCanvas"></canvas><div class="map-coordinates">GRADE 04—K · CARTA 1:10.000</div></div>
+            <div class="map-footer"><div class="legend"><span><i class="legend-dot allies"></i> ALIADOS</span><span><i class="legend-dot germany"></i> ALEMANHA</span><span><i class="legend-flag"></i> OBJETIVO</span></div><div class="map-scale">ESCALA <b>1 quadrícula = 40 m</b></div></div>
+            <div class="battle-dock">
+                <div class="dock-block force-block">
+                    <div class="dock-label">EFETIVOS EM CAMPO</div>
+                    <div class="force-row"><span><i class="legend-dot allies"></i> ALIADOS</span><b id="alliesCount">100</b><em id="alliesLosses">0 baixas</em></div>
+                    <div class="force-row"><span><i class="legend-dot germany"></i> ALEMANHA</span><b id="germanyCount">100</b><em id="germanyLosses">0 baixas</em></div>
+                </div>
+                <div class="dock-block log-block">
+                    <div class="dock-label">REGISTRO DE OPERAÇÃO</div>
+                    <div id="battleLog" class="battle-log"><span class="log-time">00:00</span> Forças posicionadas. Aguardando ordem de avanço.</div>
+                </div>
+                <div class="dock-block minimap-block">
+                    <div class="dock-label">VISÃO GERAL</div>
+                    <canvas id="miniMap" width="142" height="70" aria-label="Minimapa do teatro de operações"></canvas>
+                </div>
+            </div>
+        </section>
+        <aside class="command-panel">
+            <div class="panel-block situation">
+                <div class="panel-heading"><span class="section-kicker">SITUAÇÃO ATUAL</span><span class="live-tag">AO VIVO</span></div>
+                <div class="timer-readout"><span id="timeLeft">60</span><small>SEGUNDOS<br>RESTANTES</small></div>
+                <div class="turn-line"><span id="currentPlayer">Jogador Atual: Aliados</span><b id="turnBadge">ALIADOS</b></div>
+                <button class="pause-control" id="pauseBtn" onclick="game.togglePause()">Pausar operação</button>
+            </div>
+            <div class="panel-block">
+                <div class="panel-heading"><span class="section-kicker">UNIDADE SELECIONADA</span><span class="unit-id">—</span></div>
+                <pre id="unitInfo">Nenhuma unidade selecionada
+
+Clique numa unidade aliada
+para consultar o relatório.</pre>
+                <div class="action-title">ORDENS DISPONÍVEIS</div>
+                <div class="action-grid" id="actions">
+                    <button class="action-btn" onclick="game.setAction('move')" disabled><b>MOVER</b><small>deslocamento padrão</small></button>
+                    <button class="action-btn" onclick="game.setAction('sneak')" disabled><b>AVANÇO CAUTELOSO</b><small>reduz assinatura</small></button>
+                    <button class="action-btn" onclick="game.setAction('hide')" disabled><b>OCULTAR</b><small>árvore ou abrigo</small></button>
+                    <button class="action-btn" onclick="game.setAction('defend')" disabled><b>DEFENDER</b><small>reduz dano recebido</small></button>
+                    <button class="action-btn action-fire" onclick="game.setAction('shoot')" disabled><b>DISPARAR</b><small>selecione um alvo</small></button>
+                </div>
+            </div>
+            <div class="panel-block field-notes"><div class="panel-heading"><span class="section-kicker">NOTAS DE CAMPO</span></div><p>Posicione suas forças na metade azul. Cada bandeira capturada altera o controle do setor.</p><div class="mini-status"><span>POSTOS DE COMANDO</span><b>05</b></div><div class="mini-status"><span>VISIBILIDADE</span><b>LIMITADA</b></div></div>
+            <button class="end-turn" id="endTurn" onclick="game.endTurn()">Encerrar turno <span>→</span></button>
+        </aside>
+    </main>
+    <script src="/static/js/map.js"></script>
+    <script src="/static/js/units.js"></script>
+    <script src="/static/js/game.js"></script>
+</body>
+</html>

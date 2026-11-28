@@ -1,0 +1,394 @@
+class Game {
+    constructor() {
+        this.canvas = document.getElementById('gameCanvas');
+        this.ctx = this.canvas.getContext('2d');
+        this.tileSize = 40;
+        this.zoomLevel = 1;
+        this.map = new GameMap(40, 30, this.tileSize); // Mapa maior para comportar mais unidades
+        this.units = [];
+        this.selectedUnit = null;
+        this.currentAction = null;
+        this.currentPlayer = 'Allies';
+        this.totalGameTime = 300;
+        this.setupPhaseTime = Math.floor(this.totalGameTime * 0.2);
+        this.battlePhaseTime = this.totalGameTime - this.setupPhaseTime;
+        this.timeLeft = this.setupPhaseTime;
+        this.gamePhase = 'setup';
+        this.isPaused = false;
+        this.gameOver = false;
+        this.viewportX = 0;
+        this.viewportY = 0;
+
+        this.initializeGame();
+        this.setupEventListeners();
+        this.startGameLoop();
+    }
+
+    initializeGame() {
+        // Set initial canvas size
+        this.updateCanvasSize();
+
+        // Initialize units for both sides
+        this.initializeUnits('Allies', 0);
+        this.initializeUnits('Germany', this.map.width - 1);
+        this.updateHud();
+
+        // Start timer
+        this.timer = setInterval(() => {
+            if (!this.isPaused) {
+                this.timeLeft--;
+                if (this.gamePhase === 'setup' && this.timeLeft <= 0) {
+                    this.startBattlePhase();
+                } else if (this.gamePhase === 'battle' && this.timeLeft <= 0) {
+                    this.endGame();
+                }
+
+                // Update unit states
+                if (this.gamePhase === 'battle') {
+                    this.units.forEach(unit => {
+                        if (unit.energyState !== 'normal') {
+                            unit.rest();
+                        }
+                    });
+                }
+
+                document.getElementById('timeLeft').textContent = this.timeLeft;
+                document.getElementById('phase').textContent = 
+                    `Fase: ${this.gamePhase === 'setup' ? 'Posicionamento' : 'Batalha'}`;
+            }
+        }, 1000);
+    }
+
+    updateCanvasSize() {
+        const frame = this.canvas.parentElement;
+        this.canvas.width = Math.max(320, frame.clientWidth);
+        this.canvas.height = Math.max(420, frame.clientHeight);
+    }
+
+    initializeUnits(side, xPos) {
+        const unitTypes = [];
+        // 50 soldados
+        for (let i = 0; i < 50; i++) unitTypes.push('soldier');
+        // 30 metralhadoras
+        for (let i = 0; i < 30; i++) unitTypes.push('machinegun');
+        // 20 artilharias
+        for (let i = 0; i < 20; i++) unitTypes.push('artillery');
+
+        // Spread each force in a readable 4 x 25 formation instead of
+        // stacking all 100 units on the same edge column.
+        const columns = side === 'Allies' ? [1, 2, 3, 4] : [this.map.width - 2, this.map.width - 3, this.map.width - 4, this.map.width - 5];
+        for (let i = 0; i < 100; i++) {
+            const column = columns[i % columns.length];
+            const row = 3 + Math.floor(i / columns.length);
+            this.units.push(new Unit(unitTypes[i], column, row, side));
+        }
+    }
+
+    handleZoom(delta, mouseX, mouseY) {
+        const oldZoom = this.zoomLevel;
+        this.zoomLevel = Math.max(0.5, Math.min(2, this.zoomLevel + delta * 0.1));
+
+        // Ajusta o viewport para manter o ponto do mouse no mesmo lugar
+        const zoomRatio = this.zoomLevel / oldZoom;
+        this.viewportX = mouseX - (mouseX - this.viewportX) * zoomRatio;
+        this.viewportY = mouseY - (mouseY - this.viewportY) * zoomRatio;
+
+        // Limita o viewport
+        this.constrainViewport();
+    }
+
+    constrainViewport() {
+        const maxX = this.map.width * this.tileSize * this.zoomLevel - this.canvas.width;
+        const maxY = this.map.height * this.tileSize * this.zoomLevel - this.canvas.height;
+
+        this.viewportX = Math.max(Math.min(this.viewportX, maxX), 0);
+        this.viewportY = Math.max(Math.min(this.viewportY, maxY), 0);
+    }
+
+    setupEventListeners() {
+        this.canvas.addEventListener('click', (e) => {
+            if (!this.isPaused) {
+                const rect = this.canvas.getBoundingClientRect();
+                const x = Math.floor((e.clientX - rect.left + this.viewportX) / (this.tileSize * this.zoomLevel));
+                const y = Math.floor((e.clientY - rect.top + this.viewportY) / (this.tileSize * this.zoomLevel));
+                this.handleClick(x, y);
+            }
+        });
+
+        // Adiciona eventos de zoom
+        this.canvas.addEventListener('wheel', (e) => {
+            e.preventDefault();
+            const rect = this.canvas.getBoundingClientRect();
+            const mouseX = e.clientX - rect.left + this.viewportX;
+            const mouseY = e.clientY - rect.top + this.viewportY;
+            this.handleZoom(e.deltaY > 0 ? -1 : 1, mouseX, mouseY);
+        });
+
+        // Adiciona eventos de arrastar o mapa
+        let isDragging = false;
+        let lastX = 0;
+        let lastY = 0;
+
+        this.canvas.addEventListener('mousedown', (e) => {
+            isDragging = true;
+            lastX = e.clientX;
+            lastY = e.clientY;
+        });
+
+        window.addEventListener('mousemove', (e) => {
+            if (isDragging) {
+                const dx = e.clientX - lastX;
+                const dy = e.clientY - lastY;
+                this.viewportX = Math.max(0, this.viewportX - dx);
+                this.viewportY = Math.max(0, this.viewportY - dy);
+                this.constrainViewport();
+                lastX = e.clientX;
+                lastY = e.clientY;
+            }
+        });
+
+        window.addEventListener('mouseup', () => {
+            isDragging = false;
+        });
+
+        // Atualiza o tamanho do canvas quando a janela é redimensionada
+        window.addEventListener('resize', () => {
+            this.updateCanvasSize();
+        });
+    }
+
+    handleClick(x, y) {
+        if (this.gameOver) return;
+
+        const clickedUnit = this.units.find(u => u.x === x && u.y === y);
+
+        if (this.gamePhase === 'setup') {
+            if (this.currentPlayer === 'Allies' && x < this.map.width / 2 ||
+                this.currentPlayer === 'Germany' && x >= this.map.width / 2) {
+                if (!clickedUnit) {
+                    this.placeUnit(x, y);
+                }
+            }
+        } else {
+            if (clickedUnit && clickedUnit.side === this.currentPlayer) {
+                this.selectedUnit = clickedUnit;
+                this.updateUnitInfo(clickedUnit);
+                // Ativa os botões de ação quando uma unidade é selecionada
+                document.querySelectorAll('#actions button').forEach(btn => btn.disabled = false);
+            } else if (this.selectedUnit && this.currentAction) {
+                this.executeAction(x, y);
+            }
+        }
+    }
+
+    placeUnit(x, y) {
+        if (this.units.filter(u => u.side === this.currentPlayer).length < 100) {
+            const types = [];
+            // 50 soldados
+            for (let i = 0; i < 50; i++) types.push('soldier');
+            // 30 metralhadoras
+            for (let i = 0; i < 30; i++) types.push('machinegun');
+            // 20 artilharias
+            for (let i = 0; i < 20; i++) types.push('artillery');
+
+            const currentCount = this.units.filter(u => u.side === this.currentPlayer).length;
+            this.units.push(new Unit(types[currentCount], x, y, this.currentPlayer));
+        }
+    }
+
+    draw() {
+        this.ctx.save();
+        this.ctx.clearRect(0, 0, this.canvas.width, this.canvas.height);
+
+        // Aplica transformações de zoom e viewport
+        this.ctx.translate(-this.viewportX, -this.viewportY);
+        this.ctx.scale(this.zoomLevel, this.zoomLevel);
+
+        // Desenha o mapa e unidades
+        this.map.draw(this.ctx);
+        this.units.forEach(unit => unit.draw(this.ctx, this.tileSize));
+
+        // Highlight selected unit
+        if (this.selectedUnit) {
+            this.ctx.strokeStyle = '#FFFF00';
+            this.ctx.lineWidth = 2;
+            this.ctx.strokeRect(
+                this.selectedUnit.x * this.tileSize,
+                this.selectedUnit.y * this.tileSize,
+                this.tileSize,
+                this.tileSize
+            );
+        }
+
+        this.ctx.restore();
+        this.updateHud();
+    }
+
+    startBattlePhase() {
+        this.gamePhase = 'battle';
+        this.timeLeft = this.battlePhaseTime;
+        alert('Fase de posicionamento encerrada. A batalha começa agora.');
+    }
+
+    togglePause() {
+        this.isPaused = !this.isPaused;
+        document.getElementById('pauseBtn').textContent = 
+            this.isPaused ? 'Retomar operação' : 'Pausar operação';
+    }
+    
+    updateUnitInfo(unit) {
+        // Atualiza informações da unidade na interface
+        const typeNames = { soldier: 'Infantaria', machinegun: 'Metralhadora', artillery: 'Artilharia' };
+        const info = `
+            Tipo: ${typeNames[unit.type] || unit.type}
+            Experiência: ${Math.floor(unit.experience * 100)}%
+            Liderança: ${Math.floor(unit.leadership * 100)}%
+            Status: ${unit.isVeteran ? 'Veterano' : 'Novato'}
+            Energia: ${unit.energyState}
+            Munição: ${Math.floor(unit.ammo)}%
+            Moral: ${Math.floor(unit.morale)}%
+        `;
+        document.getElementById('unitInfo').textContent = info;
+    }
+
+    updateHud() {
+        const allies = this.units.filter(unit => unit.side === 'Allies').length;
+        const germany = this.units.filter(unit => unit.side === 'Germany').length;
+        const alliesCount = document.getElementById('alliesCount');
+        const germanyCount = document.getElementById('germanyCount');
+        if (alliesCount) alliesCount.textContent = String(allies).padStart(2, '0');
+        if (germanyCount) germanyCount.textContent = String(germany).padStart(2, '0');
+        const alliesLosses = document.getElementById('alliesLosses');
+        const germanyLosses = document.getElementById('germanyLosses');
+        if (alliesLosses) alliesLosses.textContent = `${100 - allies} baixas`;
+        if (germanyLosses) germanyLosses.textContent = `${100 - germany} baixas`;
+        this.drawMiniMap();
+    }
+
+    drawMiniMap() {
+        const miniMap = document.getElementById('miniMap');
+        if (!miniMap) return;
+        const ctx = miniMap.getContext('2d');
+        const scaleX = miniMap.width / this.map.width;
+        const scaleY = miniMap.height / this.map.height;
+        ctx.fillStyle = '#526348';
+        ctx.fillRect(0, 0, miniMap.width, miniMap.height);
+        for (let y = 0; y < this.map.height; y++) {
+            for (let x = 0; x < this.map.width; x++) {
+                const terrain = this.map.terrain[y][x];
+                if (terrain === 'river') ctx.fillStyle = '#5c7880';
+                else if (terrain === 'house') ctx.fillStyle = '#84704e';
+                else if (terrain === 'trench') ctx.fillStyle = '#3b3a32';
+                else if (terrain === 'tree') ctx.fillStyle = '#314c37';
+                else ctx.fillStyle = '#657651';
+                ctx.fillRect(x * scaleX, y * scaleY, Math.ceil(scaleX), Math.ceil(scaleY));
+            }
+        }
+        this.map.flags.forEach(flag => {
+            ctx.fillStyle = flag.owner === 'Allies' ? '#8aa8b4' : flag.owner === 'Germany' ? '#c16b5c' : '#d1ae62';
+            ctx.fillRect(flag.x * scaleX - 1, flag.y * scaleY - 1, 3, 3);
+        });
+        this.units.forEach(unit => {
+            ctx.fillStyle = unit.side === 'Allies' ? '#a7ced7' : '#df8e7e';
+            ctx.fillRect(unit.x * scaleX, unit.y * scaleY, 2, 2);
+        });
+    }
+
+    executeAction(x, y) {
+        if (this.isPaused) return;
+
+        const distance = Math.abs(x - this.selectedUnit.x) + Math.abs(y - this.selectedUnit.y);
+
+        switch(this.currentAction) {
+            case 'move':
+            case 'sneak':
+                if (this.selectedUnit.canMove(x, y, this.map)) {
+                    this.selectedUnit.state = this.currentAction === 'sneak' ? 'sneaking' : 'normal';
+                    this.selectedUnit.x = x;
+                    this.selectedUnit.y = y;
+                    this.selectedUnit.updateEnergy(distance);
+                    this.checkFlagCapture(x, y);
+                }
+                break;
+            case 'hide':
+                if (this.map.terrain[y][x] === 'tree' || this.map.terrain[y][x] === 'house') {
+                    this.selectedUnit.state = 'hidden';
+                }
+                break;
+            case 'defend':
+                this.selectedUnit.state = 'defending';
+                break;
+            case 'shoot':
+                const target = this.units.find(u => u.x === x && u.y === y && u.side !== this.currentPlayer);
+                if (target && distance <= this.selectedUnit.range) {
+                    if (this.selectedUnit.attack(target)) {
+                        this.units = this.units.filter(u => u !== target);
+                    }
+                }
+                break;
+        }
+    }
+
+    checkFlagCapture(x, y) {
+        const flag = this.map.flags.find(f => f.x === x && f.y === y);
+        if (flag) {
+            flag.owner = this.currentPlayer;
+            this.checkVictory();
+        }
+    }
+
+    checkVictory() {
+        const alliesFlagCount = this.map.flags.filter(f => f.owner === 'Allies').length;
+        const germanyFlagCount = this.map.flags.filter(f => f.owner === 'Germany').length;
+
+        if (alliesFlagCount === this.map.flags.length || germanyFlagCount === this.map.flags.length) {
+            this.endGame();
+        }
+    }
+
+    endGame() {
+        this.gameOver = true;
+        clearInterval(this.timer);
+        alert(`Operação encerrada. Vitória: ${this.currentPlayer === 'Allies' ? 'Aliados' : 'Alemanha'}.`);
+    }
+
+    endTurn() {
+        if (this.gamePhase === 'setup') {
+            if (this.units.filter(u => u.side === this.currentPlayer).length === 100) {
+                this.currentPlayer = this.currentPlayer === 'Allies' ? 'Germany' : 'Allies';
+            } else {
+                alert('Posicione todas as suas 100 unidades antes de terminar o turno!');
+                return;
+            }
+        } else {
+            this.currentPlayer = this.currentPlayer === 'Allies' ? 'Germany' : 'Allies';
+        }
+        this.selectedUnit = null;
+        this.currentAction = null;
+        document.getElementById('currentPlayer').textContent = `Jogador Atual: ${this.currentPlayer === 'Allies' ? 'Aliados' : 'Alemanha'}`;
+        const badge = document.getElementById('turnBadge');
+        if (badge) badge.textContent = this.currentPlayer === 'Allies' ? 'ALIADOS' : 'ALEMANHA';
+        // Desativa os botões de ação quando o turno termina
+        document.querySelectorAll('#actions button').forEach(btn => btn.disabled = true);
+    }
+
+    setAction(action) {
+        this.currentAction = action;
+        document.querySelectorAll('#actions button').forEach(btn => {
+            btn.classList.toggle('selected-action', btn.getAttribute('onclick') === `game.setAction('${action}')`);
+        });
+    }
+
+    startGameLoop() {
+        const gameLoop = () => {
+            this.draw();
+            requestAnimationFrame(gameLoop);
+        };
+        gameLoop();
+    }
+}
+
+// Initialize game when page loads
+window.onload = () => {
+    window.game = new Game();
+};
