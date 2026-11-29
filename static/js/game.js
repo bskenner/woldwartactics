@@ -2,8 +2,8 @@ class Game {
     constructor() {
         this.canvas = document.getElementById('gameCanvas');
         this.ctx = this.canvas.getContext('2d');
-        this.tileSize = 40;
-        this.zoomLevel = 1;
+        this.tileSize = 32;
+        this.zoomLevel = 2;
         this.map = new GameMap(40, 30, this.tileSize); // Mapa maior para comportar mais unidades
         this.units = [];
         this.selectedUnit = null;
@@ -22,6 +22,7 @@ class Game {
         this.logEntries = [];
         this.toastTimer = null;
         this.dragMoved = false;
+        this.effects = [];
 
         this.initializeGame();
         this.setupEventListeners();
@@ -70,6 +71,7 @@ class Game {
         const frame = this.canvas.parentElement;
         this.canvas.width = Math.max(320, frame.clientWidth);
         this.canvas.height = Math.max(420, frame.clientHeight);
+        if (typeof Sprites !== 'undefined') Sprites.crisp(this.ctx);
     }
 
     // Formação inicial: 4 colunas junto à borda do lado, 50 infantarias, 30 metralhadoras e
@@ -106,7 +108,7 @@ class Game {
 
     handleZoom(delta, mouseX, mouseY) {
         const oldZoom = this.zoomLevel;
-        this.zoomLevel = Math.max(0.5, Math.min(2, this.zoomLevel + delta * 0.1));
+        this.zoomLevel = Math.max(0.5, Math.min(3, this.zoomLevel + delta * 0.1));
 
         // Ajusta o viewport para manter o ponto do mouse no mesmo lugar
         const zoomRatio = this.zoomLevel / oldZoom;
@@ -134,8 +136,10 @@ class Game {
             }
             if (!this.isPaused) {
                 const rect = this.canvas.getBoundingClientRect();
-                const x = Math.floor((e.clientX - rect.left + this.viewportX) / (this.tileSize * this.zoomLevel));
-                const y = Math.floor((e.clientY - rect.top + this.viewportY) / (this.tileSize * this.zoomLevel));
+                const sx = this.canvas.width / rect.width;
+                const sy = this.canvas.height / rect.height;
+                const x = Math.floor(((e.clientX - rect.left) * sx + this.viewportX) / (this.tileSize * this.zoomLevel));
+                const y = Math.floor(((e.clientY - rect.top) * sy + this.viewportY) / (this.tileSize * this.zoomLevel));
                 this.handleClick(x, y);
             }
         });
@@ -205,11 +209,16 @@ class Game {
         el.textContent = '';
         this.logEntries.forEach(entry => {
             const line = document.createElement('div');
+            const msg = entry.message;
+            if (/Baixa|destruída|atingiu/.test(msg)) line.className = 'log-hit';
+            else if (/Bandeira|Vitória|encerrada/.test(msg)) line.className = 'log-alert';
+            else if (/Turno|batalha|posicionamento/.test(msg)) line.className = 'log-info';
+            else line.className = 'log-move';
             const time = document.createElement('span');
             time.className = 'log-time';
             time.textContent = entry.time;
             line.appendChild(time);
-            line.appendChild(document.createTextNode(entry.message));
+            line.appendChild(document.createTextNode(msg));
             el.appendChild(line);
         });
     }
@@ -244,7 +253,7 @@ class Game {
             if (endTurn) endTurn.innerHTML = `${label} <span>→</span>`;
             if (notes) {
                 notes.textContent = `Posicionamento: clique numa unidade sua e depois numa posição livre da zona ` +
-                    `destacada (metade ${this.currentPlayer === 'Allies' ? 'azul' : 'vermelha'}) para movê-la. ` +
+                    `destacada (tracejado amarelo, metade ${this.currentPlayer === 'Allies' ? 'esquerda' : 'direita'}) para movê-la. ` +
                     `Quando os dois lados concluírem, ou o tempo acabar, a batalha começa.`;
             }
         } else {
@@ -316,6 +325,7 @@ class Game {
     }
 
     draw() {
+        if (typeof Sprites !== 'undefined') Sprites.crisp(this.ctx);
         this.ctx.save();
         this.ctx.clearRect(0, 0, this.canvas.width, this.canvas.height);
 
@@ -328,37 +338,51 @@ class Game {
         if (this.gamePhase === 'setup' && !this.gameOver) this.drawDeployZone();
         this.units.forEach(unit => unit.draw(this.ctx, this.tileSize));
 
-        // Highlight selected unit
+        // Destaque fino da unidade selecionada (não usa as barras grandes antigas).
         if (this.selectedUnit) {
-            this.ctx.strokeStyle = '#FFFF00';
-            this.ctx.lineWidth = 2;
+            this.ctx.strokeStyle = '#ffe14a';
+            this.ctx.lineWidth = 1;
             this.ctx.strokeRect(
-                this.selectedUnit.x * this.tileSize,
-                this.selectedUnit.y * this.tileSize,
-                this.tileSize,
-                this.tileSize
+                this.selectedUnit.x * this.tileSize + 0.5,
+                this.selectedUnit.y * this.tileSize + 0.5,
+                this.tileSize - 1,
+                this.tileSize - 1
             );
         }
+
+        this.tickEffects();
+        this.effects.forEach(e => {
+            if (typeof Sprites !== 'undefined') Sprites.drawEffect(this.ctx, e, this.tileSize);
+        });
 
         this.ctx.restore();
         this.updateHud();
     }
 
-    // Destaca a zona de posicionamento do jogador da vez (sem o rio).
+    tickEffects() {
+        this.effects.forEach(e => { e.life -= 1; });
+        this.effects = this.effects.filter(e => e.life > 0);
+    }
+
+    addEffect(type, fields) {
+        this.effects.push({ type, life: fields.life || 10, maxLife: fields.life || 10, ...fields });
+    }
+
+    // Destaca a zona de posicionamento do jogador da vez (traço amarelo, no estilo CC1).
     drawDeployZone() {
         const ts = this.tileSize;
         const half = this.map.width / 2;
         const from = this.currentPlayer === 'Allies' ? 0 : Math.ceil(half);
         const to = this.currentPlayer === 'Allies' ? Math.ceil(half) : this.map.width;
-        this.ctx.fillStyle = this.currentPlayer === 'Allies' ? 'rgba(120, 152, 167, 0.22)' : 'rgba(169, 87, 75, 0.22)';
+        this.ctx.fillStyle = 'rgba(232, 208, 96, 0.10)';
         for (let y = 0; y < this.map.height; y++) {
             for (let x = from; x < to; x++) {
                 if (this.map.terrain[y][x] !== 'river') this.ctx.fillRect(x * ts, y * ts, ts, ts);
             }
         }
-        this.ctx.strokeStyle = '#e6d9ad';
+        this.ctx.strokeStyle = '#e8d060';
         this.ctx.lineWidth = 2;
-        this.ctx.setLineDash([8, 6]);
+        this.ctx.setLineDash([6, 4]);
         this.ctx.strokeRect(from * ts + 1, 1, (to - from) * ts - 2, this.map.height * ts - 2);
         this.ctx.setLineDash([]);
     }
@@ -398,6 +422,9 @@ class Game {
         }
         const stateNames = { normal: 'Em posição', sneaking: 'Avanço cauteloso', hidden: 'Oculta', defending: 'Em defesa' };
         const energyNames = { normal: 'Normal', tired: 'Cansada', exhausted: 'Exausta' };
+        const lookNames = { healthy: 'Em ordem', suppressed: 'Suprimida', panicked: 'Em pânico' };
+        const look = (typeof Sprites !== 'undefined' && Sprites.moraleLook)
+            ? Sprites.moraleLook(unit) : 'healthy';
         if (idEl) idEl.textContent = this.coord(unit.x, unit.y);
         infoEl.textContent = [
             `Tipo: ${Rules.TYPE_NAMES[unit.type] || unit.type}`,
@@ -407,7 +434,7 @@ class Game {
             `Vida: ${Math.max(0, Math.floor(unit.health))}%`,
             `Energia: ${energyNames[unit.energyState] || unit.energyState}`,
             `Munição: ${Math.floor(unit.ammo)}%`,
-            `Moral: ${Math.floor(unit.morale)}%`,
+            `Moral: ${Math.floor(unit.morale)}% (${lookNames[look] || look})`,
             `Estado: ${stateNames[unit.state] || unit.state}`
         ].join('\n');
     }
@@ -423,7 +450,27 @@ class Game {
         const germanyLosses = document.getElementById('germanyLosses');
         if (alliesLosses) alliesLosses.textContent = `${100 - allies} baixas`;
         if (germanyLosses) germanyLosses.textContent = `${100 - germany} baixas`;
+        const setBar = (id, value) => {
+            const el = document.getElementById(id);
+            if (el) el.style.width = `${Math.max(0, Math.min(100, value))}%`;
+        };
+        setBar('alliesForceBar', allies);
+        setBar('germanyForceBar', germany);
+        ['soldier', 'machinegun', 'artillery'].forEach(type => {
+            const el = document.getElementById('roster-' + type);
+            if (el) {
+                el.textContent = String(this.units.filter(u => u.side === this.currentPlayer && u.type === type).length);
+            }
+        });
+        this.drawPortrait();
         this.drawMiniMap();
+    }
+
+    drawPortrait() {
+        const canvas = document.getElementById('unitPortrait');
+        if (!canvas || typeof Sprites === 'undefined') return;
+        const ctx = canvas.getContext('2d');
+        Sprites.drawPortrait(ctx, this.selectedUnit, canvas.width, canvas.height);
     }
 
     drawMiniMap() {
@@ -432,27 +479,39 @@ class Game {
         const ctx = miniMap.getContext('2d');
         const scaleX = miniMap.width / this.map.width;
         const scaleY = miniMap.height / this.map.height;
-        ctx.fillStyle = '#526348';
+        if (typeof Sprites !== 'undefined') Sprites.crisp(ctx);
+        ctx.fillStyle = '#3d7a21';
         ctx.fillRect(0, 0, miniMap.width, miniMap.height);
         for (let y = 0; y < this.map.height; y++) {
             for (let x = 0; x < this.map.width; x++) {
                 const terrain = this.map.terrain[y][x];
-                if (terrain === 'river') ctx.fillStyle = '#5c7880';
-                else if (terrain === 'house') ctx.fillStyle = '#84704e';
-                else if (terrain === 'trench') ctx.fillStyle = '#3b3a32';
-                else if (terrain === 'tree') ctx.fillStyle = '#314c37';
-                else ctx.fillStyle = '#657651';
-                ctx.fillRect(x * scaleX, y * scaleY, Math.ceil(scaleX), Math.ceil(scaleY));
+                if (terrain === 'river') ctx.fillStyle = '#2a5a74';
+                else if (terrain === 'house') ctx.fillStyle = '#8a5a28';
+                else if (terrain === 'trench') ctx.fillStyle = '#3a2c1c';
+                else if (terrain === 'tree') ctx.fillStyle = '#165214';
+                else if (terrain === 'road') ctx.fillStyle = '#6e5a38';
+                else if (terrain === 'field') ctx.fillStyle = '#c4a43a';
+                else if (terrain === 'crater') ctx.fillStyle = '#4a3824';
+                else ctx.fillStyle = '#3d7a21';
+                ctx.fillRect(Math.floor(x * scaleX), Math.floor(y * scaleY), Math.ceil(scaleX), Math.ceil(scaleY));
             }
         }
         this.map.flags.forEach(flag => {
-            ctx.fillStyle = flag.owner === 'Allies' ? '#8aa8b4' : flag.owner === 'Germany' ? '#c16b5c' : '#d1ae62';
-            ctx.fillRect(flag.x * scaleX - 1, flag.y * scaleY - 1, 3, 3);
+            ctx.fillStyle = flag.owner === 'Allies' ? '#6a8aa0' : flag.owner === 'Germany' ? '#8a4a40' : '#d4b44a';
+            ctx.fillRect(Math.floor(flag.x * scaleX) - 1, Math.floor(flag.y * scaleY) - 1, 3, 3);
         });
         this.units.forEach(unit => {
-            ctx.fillStyle = unit.side === 'Allies' ? '#a7ced7' : '#df8e7e';
-            ctx.fillRect(unit.x * scaleX, unit.y * scaleY, 2, 2);
+            ctx.fillStyle = unit.side === 'Allies' ? '#3cfc3c' : '#fc3c3c';
+            ctx.fillRect(Math.floor(unit.x * scaleX), Math.floor(unit.y * scaleY), 2, 2);
         });
+        // retângulo da câmara, como no minimapa do CC1
+        ctx.strokeStyle = '#ffff00';
+        ctx.lineWidth = 1;
+        const vx = this.viewportX / (this.tileSize * this.zoomLevel);
+        const vy = this.viewportY / (this.tileSize * this.zoomLevel);
+        const vw = this.canvas.width / (this.tileSize * this.zoomLevel);
+        const vh = this.canvas.height / (this.tileSize * this.zoomLevel);
+        ctx.strokeRect(Math.floor(vx * scaleX) + 0.5, Math.floor(vy * scaleY) + 0.5, Math.floor(vw * scaleX), Math.floor(vh * scaleY));
     }
 
     // ---- Ordens de batalha ---------------------------------------------------------------
@@ -509,12 +568,17 @@ class Game {
             this.updateUnitInfo(unit);
             return;
         }
+        this.addEffect('muzzle', { x: unit.x, y: unit.y, life: 12 });
+        this.addEffect('tracer', { x0: unit.x, y0: unit.y, x1: target.x, y1: target.y, side: unit.side, life: 22 });
         const attacker = `${Rules.SIDE_NAMES[unit.side]}: ${this.unitLabel(unit)}`;
         this.log(`${attacker} atingiu ${this.unitLabel(target)} inimiga: -${Math.round(result.damage)} de vida.`);
         if (result.killed) {
+            this.addEffect('explosion', { x: target.x, y: target.y, life: 36 });
             this.units = this.units.filter(u => u !== target);
             this.log(`Baixa: ${this.unitLabel(target)} de ${Rules.SIDE_NAMES[target.side]} foi destruída.`);
             this.checkVictory();
+        } else {
+            this.addEffect('hit', { x: target.x, y: target.y, life: 18 });
         }
         this.updateUnitInfo(unit);
     }

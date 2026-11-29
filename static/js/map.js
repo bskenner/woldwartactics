@@ -62,71 +62,29 @@ class GameMap {
     }
 
     draw(ctx) {
-        const terrainColors = {
-            'ground': '#7c7c5d',
-            'field': '#817c46',
-            'tree': '#4c6749',
-            'house': '#806a4e',
-            'trench': '#514c42',
-            'crater': '#5c5748',
-            'road': '#8b805f',
-            'river': '#55757a'
-        };
-
-        // Draw terrain
+        if (typeof Sprites !== 'undefined') Sprites.crisp(ctx);
         for (let y = 0; y < this.height; y++) {
             for (let x = 0; x < this.width; x++) {
                 const terrain = this.terrain[y][x];
-                ctx.fillStyle = terrainColors[terrain];
-                ctx.fillRect(
-                    x * this.tileSize,
-                    y * this.tileSize,
-                    this.tileSize,
-                    this.tileSize
-                );
-                const px = x * this.tileSize, py = y * this.tileSize, size = this.tileSize;
-                if (terrain === 'ground' || terrain === 'field' || terrain === 'road') {
-                    ctx.strokeStyle = terrain === 'field' ? 'rgba(193, 174, 91, .18)' : 'rgba(39, 50, 39, .16)';
-                    ctx.lineWidth = 1;
-                    ctx.beginPath();
-                    for (let i = 4; i < size; i += 9) {
-                        ctx.moveTo(px + i, py + 5 + ((x * 7 + y * 3 + i) % 9));
-                        ctx.lineTo(px + i + 4, py + 5 + ((x * 7 + y * 3 + i) % 9));
-                    }
-                    ctx.stroke();
-                } else if (terrain === 'tree') {
-                    ctx.fillStyle = '#304936';
-                    ctx.beginPath(); ctx.arc(px + size * .45, py + size * .45, size * .22, 0, Math.PI * 2); ctx.fill();
-                    ctx.fillStyle = '#5d7650';
-                    ctx.beginPath(); ctx.arc(px + size * .62, py + size * .36, size * .17, 0, Math.PI * 2); ctx.fill();
-                } else if (terrain === 'house') {
-                    ctx.fillStyle = '#473e33'; ctx.fillRect(px + 5, py + 8, size - 10, size - 12);
-                    ctx.fillStyle = '#a1855a'; ctx.fillRect(px + 9, py + 11, size - 18, 5);
-                    ctx.strokeStyle = '#2b2b25'; ctx.strokeRect(px + 5, py + 8, size - 10, size - 12);
-                } else if (terrain === 'trench') {
-                    ctx.strokeStyle = '#272b27'; ctx.lineWidth = 4;
-                    ctx.beginPath(); ctx.moveTo(px + 3, py + size * .65); ctx.lineTo(px + size - 3, py + size * .35); ctx.stroke();
-                    ctx.strokeStyle = '#807157'; ctx.lineWidth = 1; ctx.stroke();
-                } else if (terrain === 'crater') {
-                    ctx.fillStyle = '#403d35'; ctx.beginPath(); ctx.ellipse(px + size * .52, py + size * .53, size * .25, size * .14, -.3, 0, Math.PI * 2); ctx.fill();
-                    ctx.strokeStyle = '#81755a'; ctx.stroke();
-                } else if (terrain === 'river') {
-                    ctx.strokeStyle = 'rgba(177, 205, 195, .22)'; ctx.lineWidth = 2;
-                    ctx.beginPath(); ctx.moveTo(px + 4, py + size * .35); ctx.quadraticCurveTo(px + size * .5, py + size * .7, px + size - 4, py + size * .4); ctx.stroke();
+                const neighbors = terrain === 'house' ? {
+                    left: x > 0 && this.terrain[y][x - 1] === 'house',
+                    right: x < this.width - 1 && this.terrain[y][x + 1] === 'house',
+                    top: y > 0 && this.terrain[y - 1][x] === 'house',
+                    bottom: y < this.height - 1 && this.terrain[y + 1][x] === 'house'
+                } : null;
+                if (typeof Sprites !== 'undefined') {
+                    Sprites.drawTile(ctx, terrain, x * this.tileSize, y * this.tileSize, this.tileSize, x, y, neighbors);
+                } else {
+                    ctx.fillStyle = '#3d7a21';
+                    ctx.fillRect(x * this.tileSize, y * this.tileSize, this.tileSize, this.tileSize);
                 }
             }
         }
-
-        // Draw flags
         this.flags.forEach(flag => {
-            const cx = flag.x * this.tileSize + this.tileSize/2, cy = flag.y * this.tileSize + this.tileSize/2;
-            ctx.fillStyle = flag.owner === 'Allies' ? '#7898a7' : flag.owner === 'Germany' ? '#a9574b' : '#c4a75e';
-            ctx.strokeStyle = '#211f19'; ctx.lineWidth = 2;
-            ctx.beginPath(); ctx.arc(cx, cy, this.tileSize*.32, 0, Math.PI*2); ctx.fill(); ctx.stroke();
-            ctx.strokeStyle = '#e6d9ad'; ctx.lineWidth = 2; ctx.beginPath(); ctx.moveTo(cx, cy+9); ctx.lineTo(cx, cy-10); ctx.stroke();
-            ctx.fillStyle = '#e6d9ad'; ctx.beginPath(); ctx.moveTo(cx,cy-10); ctx.lineTo(cx+9,cy-6); ctx.lineTo(cx,cy-2); ctx.closePath(); ctx.fill();
+            if (typeof Sprites !== 'undefined') Sprites.drawFlag(ctx, flag, this.tileSize);
         });
     }
 }
+
 
 if (typeof module !== 'undefined' && module.exports) module.exports = { GameMap };
