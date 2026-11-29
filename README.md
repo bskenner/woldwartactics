@@ -2,7 +2,10 @@
 
 Jogo de tática por turnos para dois jogadores no mesmo computador (*hotseat*), ambientado na
 Frente Ocidental de 1917 (setor Argonne). Aliados e Alemanha disputam 5 bandeiras num mapa de
-40×30 quadrículas, com 100 unidades por lado. Interface em pt-BR no estilo "sala de comando".
+40×30 quadrículas, com 100 unidades por lado. Interface em pt-BR, com estética visual inspirada
+em *Close Combat* (1996, Atomic Games / Microsoft): vista de cima, soldados como figuras
+pequenas, terreno em pixel art e cromado no estilo Windows 95. O cenário permanece a Argonne
+de 1917 (sem tanques da Normandia). Nenhum asset proprietário do jogo original é usado.
 
 ## Como rodar
 
@@ -81,12 +84,39 @@ main.py                 servidor Flask (uma rota: /)
 templates/index.html    interface
 static/css/style.css    estilo
 static/js/rules.js      regras puras (sem DOM): zona, cobertura, ocupação, vitória, textos
+static/js/sprites.js    pixel art original (terreno, soldados, retrato, efeitos)
 static/js/units.js      classe Unit (atributos, movimento, combate)
 static/js/map.js        classe GameMap (terreno procedural, bandeiras, desenho)
 static/js/game.js       laço do jogo, entrada do mouse, fases, turnos, registro e UI
 tests/rules.test.js     testes de rules.js, units.js e map.js
 screenshots/, attached_assets/   imagens de referência do projeto
 ```
+
+
+## Estética visual (Close Combat, 1996)
+
+A apresentação foi refeita no espírito do primeiro *Close Combat* (julho de 1996), sem alterar
+as regras de jogo — só o tamanho da quadrícula (de 40 para 32 px) e o zoom inicial (2×, com
+limite até 3×) mudaram, para que cada unidade apareça como um grupo de soldados individuais
+à escala próxima da de Close Combat, e não como um ícone com barras flutuantes.
+
+- Mapa em pixel art procedural (gramado pontilhado, estradas de terra, bosques, casas de
+  madeira, trincheiras, crateras, rio). `imageSmoothingEnabled` desligado / `image-rendering: pixelated`.
+- Unidades: 6 figuras (infantaria), 3 + metralhadora, ou 4 + peça de artilharia. Uniforme cáqui
+  (Aliados) e cinza-campo (Alemanha), com silhueta de capacete distinta. Pose e cor acompanham
+  o estado já existente (oculto, defesa, moral baixa → deitado / ajoelhado, paleta “em ordem /
+  suprimida / em pânico”), só no desenho.
+- Disparo: traçador, clarão de boca e explosão/impacto, também só visuais.
+- Interface: janela cinza chanfrada, barra de título azul, painel de ordens à direita, cais
+  inferior com lista de efetivos, retrato 64×64, registro de mensagens e minimapa.
+
+Referências usadas só para estudo (não incluídas no repositório):
+
+- Artigo e captura da Wikipédia: [Close Combat (video game)](https://en.wikipedia.org/wiki/Close_Combat_(video_game)),
+  [File:Close_combat_1996_battle.png](https://en.wikipedia.org/wiki/File:Close_combat_1996_battle.png)
+- Galeria Windows no MobyGames (jogo de 1996, Moby ID 1964):
+  [screenshots](https://www.mobygames.com/game/1964/close-combat/screenshots/windows/)
+- Relato contemporâneo do layout: [The Computer Show, 1996](http://www.thecomputershow.com/computershow/reviews/closecombat.htm)
 
 ## Lacunas conhecidas
 
