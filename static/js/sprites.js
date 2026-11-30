@@ -10,6 +10,7 @@ const Sprites = (() => {
 
     const ALLY = { body: '#8a8c38', lit: '#b0b45a', helm: '#3a3c18', shadow: '#3a3c14', skin: '#c4a878' };
     const GER = { body: '#8a9086', lit: '#b4b8b0', helm: '#2a2c24', shadow: '#1e2218', skin: '#c4a878' };
+    const US = { body: '#4a5c30', lit: '#6a7c48', helm: '#3a3a28', shadow: '#2a2c18', skin: '#c4a878' };
 
     const ALLY_NAMES = [
         'Dupont', 'Moreau', 'Bernard', 'Lefèvre', 'Roux', 'Girard', 'Lambert', 'Fournier',
@@ -661,7 +662,7 @@ const Sprites = (() => {
     function ensureAtlas() {
         if (typeof document === 'undefined') return;
         if (Object.keys(manAtlas).length) return;
-        ['Allies', 'Germany'].forEach(side => {
+        ['Allies', 'Germany', 'US'].forEach(side => {
             ['stand', 'kneel', 'prone', 'down'].forEach(pose => {
                 for (let dir = 0; dir < 8; dir++) {
                     manAtlas[manKey(side, pose, dir)] = renderMan(side, pose, dir);
@@ -675,7 +676,7 @@ const Sprites = (() => {
         c.width = 16; c.height = 16;
         const ctx = c.getContext('2d');
         crisp(ctx);
-        const col = side === 'Allies' ? ALLY : GER;
+        const col = side === 'Allies' ? ALLY : side === 'US' ? US : GER;
         const ang = dir * Math.PI / 4;
         // sombra no chão (não roda com o tronco, só desloca)
         ctx.fillStyle = 'rgba(0,0,0,0.45)';
@@ -763,7 +764,9 @@ const Sprites = (() => {
         const facing = unit.facing != null ? unit.facing : (unit.side === 'Allies' ? 0 : Math.PI);
         const dir = facingToDir(facing);
         const visible = Math.max(1, Math.round(n * Math.max(0, unit.health) / 100));
+        const kit = unit.kit === 'us' ? 'US' : unit.side;
 
+        if (unit.type === 'tank') { drawTank(ctx, unit, tileSize); return; }
         if (unit.type === 'artillery') drawGun(ctx, baseX + tileSize * 0.5, baseY + tileSize * 0.48, facing);
         if (unit.type === 'machinegun') drawMachineGun(ctx, baseX + tileSize * 0.5, baseY + tileSize * 0.5, facing);
 
@@ -777,13 +780,50 @@ const Sprites = (() => {
             const fy = baseY + tileSize * 0.55 + Math.sin(ang) * tileSize * ring * 0.75 + jy;
             const casualty = i >= visible;
             const pose = poseFor(unit, casualty);
-            const spr = manAtlas[manKey(unit.side, pose, dir)];
+            const spr = manAtlas[manKey(kit, pose, dir)];
             if (spr) ctx.drawImage(spr, Math.round(fx) - 8, Math.round(fy) - 8);
             else {
                 ctx.fillStyle = casualty ? '#5a2a1c' : colorsFor(unit).body;
                 ctx.fillRect(Math.round(fx) - 2, Math.round(fy) - 2, 5, 5);
             }
         }
+    }
+
+
+    function drawTank(ctx, unit, tileSize) {
+        const x = unit.x * tileSize + tileSize / 2;
+        const y = unit.y * tileSize + tileSize / 2;
+        const ang = unit.facing != null ? unit.facing : 0;
+        ctx.save();
+        ctx.translate(Math.round(x), Math.round(y));
+        ctx.rotate(ang);
+        const sc = tileSize / 32;
+        ctx.scale(sc, sc);
+        ctx.fillStyle = 'rgba(0,0,0,0.4)';
+        ctx.fillRect(-16, -10, 34, 22);
+        ctx.fillStyle = '#1a1a14';
+        ctx.fillRect(-15, -12, 30, 5);
+        ctx.fillRect(-15, 7, 30, 5);
+        ctx.fillStyle = '#3a3a30';
+        for (let i = -14; i < 14; i += 4) {
+            ctx.fillRect(i, -11, 2, 3);
+            ctx.fillRect(i, 8, 2, 3);
+        }
+        ctx.fillStyle = unit.kit === 'us' || unit.side === 'Allies' ? '#5a6a40' : '#5a5c40';
+        ctx.fillRect(-13, -8, 26, 16);
+        ctx.fillStyle = unit.kit === 'us' || unit.side === 'Allies' ? '#6a7a50' : '#5a5c46';
+        ctx.fillRect(-11, -6, 18, 12);
+        ctx.fillStyle = '#3a3c2c';
+        ctx.fillRect(-4, -7, 12, 14);
+        ctx.fillStyle = unit.gunEmpty ? '#5a3030' : '#2a2c20';
+        ctx.fillRect(6, -2, 16, 3);
+        ctx.fillStyle = '#1a1a14';
+        ctx.fillRect(21, -3, 3, 5);
+        if (unit.gunEmpty) {
+            ctx.fillStyle = '#a02820';
+            ctx.fillRect(-3, -1, 6, 2);
+        }
+        ctx.restore();
     }
 
     function drawMachineGun(ctx, x, y, facing) {
@@ -1000,7 +1040,7 @@ const Sprites = (() => {
 
     return {
         crisp, prerender, planDecor, drawFlag, drawUnit, drawPortrait, drawTeamPortrait,
-        drawSelection, drawOrderLine, drawEffect, moraleLook, figureCount, teamStatus,
+        drawSelection, drawOrderLine, drawEffect, drawTank, moraleLook, figureCount, teamStatus,
         soldierSheet, stoneDataURL, facingToDir, colorsFor
     };
 })();

@@ -3,15 +3,15 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
-    <title>Frente Ocidental — Argonne 1917</title>
-    <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect width='16' height='16' fill='%23000080'/%3E%3Crect x='3' y='3' width='10' height='10' fill='%231a4a18'/%3E%3C/svg%3E">
+    <title>Salisbury 1945 — Ocean Front</title>
+    <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect width='16' height='16' fill='%23000080'/%3E%3Crect x='2' y='8' width='12' height='4' fill='%23c4b078'/%3E%3C/svg%3E">
     <link href="/static/css/style.css" rel="stylesheet">
 </head>
 <body>
     <div class="window">
         <div class="title-bar">
             <span class="title-icon" aria-hidden="true"></span>
-            <h1 class="title-text">Frente Ocidental — Argonne 1917</h1>
+            <h1 class="title-text" id="windowTitle">Salisbury Beach, 1945 — Ocean Front</h1>
             <div class="title-controls" aria-hidden="true">
                 <span class="tb-btn">_</span><span class="tb-btn">□</span><span class="tb-btn">×</span>
             </div>
@@ -20,100 +20,164 @@
             <span class="menu-item">Jogo</span>
             <span class="menu-item">Opções</span>
             <span class="menu-item">Ajuda</span>
-            <span class="menu-status"><strong id="phase">Fase: Posicionamento</strong> · <span id="currentPlayer">Jogador Atual: Aliados</span> · <span id="timeLeft">60</span>s</span>
+            <span class="menu-status"><strong id="phase">Fase: Escolha de lado</strong> · <span id="currentPlayer">Jogador: —</span> · Tempo restante <span id="timeLeft">15:00</span></span>
         </div>
         <div class="workspace">
             <div class="map-frame">
                 <canvas id="gameCanvas"></canvas>
                 <div id="toast" class="toast" role="status" aria-live="polite"></div>
             </div>
-            <aside class="right-rail stone">
+            <aside class="right-rail stone" aria-label="Comandos">
                 <div class="rail-zoom">
-                    <button class="win-btn icon-btn" type="button" onclick="game.handleZoom(1, 0, 0)" aria-label="Aumentar mapa" title="Aproximar">+</button>
-                    <button class="win-btn icon-btn" type="button" onclick="game.handleZoom(-1, 0, 0)" aria-label="Reduzir mapa" title="Afastar">−</button>
+                    <button class="rail-btn zoom-btn" type="button" onclick="game.handleZoom(1)" aria-label="Aproximar" title="Aproximar"><svg viewBox="0 0 16 16"><path d="M7 2h2v5h5v2H9v5H7V9H2V7h5z"/></svg></button>
+                    <button class="rail-btn zoom-btn" type="button" onclick="game.handleZoom(-1)" aria-label="Afastar" title="Afastar"><svg viewBox="0 0 16 16"><path d="M2 7h12v2H2z"/></svg></button>
+                </div>
+                <div class="clock-box" title="Tempo restante de batalha">
+                    <div class="clock-label">TEMPO</div>
+                    <div id="battleClock" class="battle-clock">15:00</div>
+                </div>
+                <div class="shell-box" id="shellBox" title="Projéteis de canhão do seu tanque">
+                    <div class="shell-label" id="shellLabel">Elsbeth</div>
+                    <div id="shellCount" class="shell-count">6</div>
+                    <div class="shell-sub" id="shellSub">de 6 proj.</div>
                 </div>
                 <div class="action-stack" id="actions">
-                    <button class="action-btn" type="button" onclick="game.setAction('move')" disabled>
-                        <span class="ico ico-move" aria-hidden="true"></span><b>Mover</b><small>deslocamento</small>
-                    </button>
-                    <button class="action-btn" type="button" onclick="game.setAction('sneak')" disabled>
-                        <span class="ico ico-sneak" aria-hidden="true"></span><b>Avançar</b><small>cauteloso</small>
-                    </button>
-                    <button class="action-btn" type="button" onclick="game.setAction('defend')" disabled>
-                        <span class="ico ico-defend" aria-hidden="true"></span><b>Defender</b><small>reduz dano</small>
-                    </button>
-                    <button class="action-btn" type="button" onclick="game.setAction('hide')" disabled>
-                        <span class="ico ico-hide" aria-hidden="true"></span><b>Ocultar</b><small>cobertura</small>
-                    </button>
-                    <button class="action-btn action-fire" type="button" onclick="game.setAction('shoot')" disabled>
-                        <span class="ico ico-fire" aria-hidden="true"></span><b>Disparar</b><small>selecione alvo</small>
-                    </button>
+                    <button class="rail-btn action-btn selected-action" type="button" onclick="game.setAction('move')" title="Mover: avanço normal"><svg viewBox="0 0 16 16" class="i-green"><path d="M8 1l6 7H10v7H6V8H2z"/></svg><b>Mover</b></button>
+                    <button class="rail-btn action-btn" type="button" onclick="game.setAction('run')" title="Correr: rápido, acumula fadiga"><svg viewBox="0 0 16 16" class="i-green"><path d="M8 0l5 5H10v2l3 0-5 5-5-5h3V5H3z"/><path d="M6 13h4v3H6z"/></svg><b>Correr</b></button>
+                    <button class="rail-btn action-btn" type="button" onclick="game.setAction('defend')" title="Defender: segura a posição"><svg viewBox="0 0 16 16" class="i-yellow"><path d="M1 3l7 4 7-4v3L8 10 1 6z"/><path d="M1 8l7 4 7-4v3L8 15 1 11z"/></svg><b>Defender</b></button>
+                    <button class="rail-btn action-btn action-fire" type="button" onclick="game.setAction('shoot')" title="Disparar: escolha o alvo"><svg viewBox="0 0 16 16" class="i-red"><path d="M7 0h2v5H7zM7 11h2v5H7zM0 7h5v2H0zM11 7h5v2h-5z"/><path d="M7 7h2v2H7z"/></svg><b>Disparar</b></button>
+                    <button class="rail-btn action-btn" type="button" onclick="game.setAction('hide')" title="Emboscar: oculto até o inimigo chegar perto"><svg viewBox="0 0 16 16" class="i-green"><path d="M1 12c2-5 5-8 7-8s5 3 7 8z"/><path d="M5 12h6v2H5z"/></svg><b>Emboscar</b></button>
+                    <button class="rail-btn action-btn" type="button" onclick="game.setAction('retreat')" title="Recuar: rompe o contato"><svg viewBox="0 0 16 16" class="i-red"><path d="M8 15l6-7H10V1H6v7H2z"/></svg><b>Recuar</b></button>
                 </div>
-                <button class="win-btn end-turn" type="button" id="endTurn" onclick="game.endTurn()">Concluir posicionamento</button>
-                <button class="win-btn pause-control" type="button" id="pauseBtn" onclick="game.togglePause()">Pausar operação</button>
-                <div class="force-box">
-                    <div class="force-label">Moral da força</div>
-                    <div class="force-row"><span class="swatch allies"></span> Aliados <b id="alliesCount">100</b></div>
-                    <div class="force-bar"><i id="alliesForceBar"></i></div>
-                    <em class="force-sub" id="alliesLosses">0 baixas</em>
-                    <div class="force-row"><span class="swatch germany"></span> Alemanha <b id="germanyCount">100</b></div>
-                    <div class="force-bar germany"><i id="germanyForceBar"></i></div>
-                    <em class="force-sub" id="germanyLosses">0 baixas</em>
-                    <div class="force-label">Vez</div>
-                    <div class="turn-badge" id="turnBadge">ALIADOS</div>
+                <div class="force-box" title="Moral das forças: a sua (verde) e a do inimigo (vermelho)">
+                    <div class="force-label">MORAL</div>
+                    <div class="force-meters">
+                        <div class="force-col"><div class="force-bar v"><i id="moraleMine"></i></div><span class="swatch mine"></span></div>
+                        <div class="force-col"><div class="force-bar v enemy"><i id="moraleEnemy"></i></div><span class="swatch enemy"></span></div>
+                    </div>
                 </div>
+                <button class="rail-btn pause-control" type="button" id="pauseBtn" title="Pausar (espaço)">Pausar</button>
+                <button class="rail-btn end-turn" type="button" id="endTurn" title="Encerrar a batalha">Encerrar</button>
             </aside>
         </div>
         <div class="status-dock">
             <div class="unit-list bevel-in stone">
-                <div class="dock-caption">Esquadras</div>
                 <div id="teamList" class="team-list"></div>
-                <div class="roster-totals" aria-hidden="true">
-                    Infantaria <b id="roster-soldier">50</b> · MG <b id="roster-machinegun">30</b> · Art. <b id="roster-artillery">20</b>
-                </div>
             </div>
             <div class="unit-detail bevel-in stone">
-                <div class="dock-caption">Unidade selecionada <span id="unitId">—</span></div>
-                <div class="detail-body">
-                    <canvas id="unitPortrait" width="64" height="48" aria-label="Retrato da esquadra"></canvas>
-                    <pre id="unitInfo">Nenhuma unidade selecionada
-
-Clique numa unidade sua para
-reposicioná-la.</pre>
+                <div class="detail-head">
+                    <canvas id="unitPortrait" width="44" height="26" aria-label="Retrato"></canvas>
+                    <div class="detail-title"><span id="unitId" class="name-box">—</span><span id="unitType" class="type-line">Nenhuma unidade selecionada</span></div>
+                    <pre id="unitInfo">Aguardando ordens.</pre>
                 </div>
+                <div class="fp-bars">
+                    <div class="fp-row"><span>Contra pessoal</span><div class="fp-bar"><i id="apBar"></i></div></div>
+                    <div class="fp-row"><span>Contra blindado</span><div class="fp-bar"><i id="atBar"></i></div></div>
+                </div>
+                <div class="sheet-head"><span></span><span>Nome</span><span>Posto</span><span>Arma</span><span>Mun.</span><span>Saúde</span><span>Moral</span><span>Fôlego</span></div>
                 <div id="soldierSheet" class="soldier-sheet"></div>
             </div>
             <div class="messages bevel-in stone">
                 <div class="msg-legend" aria-hidden="true"><i class="lg red"></i><i class="lg orange"></i><i class="lg yellow"></i><i class="lg green"></i><i class="lg white"></i></div>
                 <div id="battleLog" class="battle-log" aria-live="polite"></div>
-                <p id="fieldNotes">Posicionamento: clique numa unidade sua e depois numa posição livre da zona destacada (tracejado amarelo, metade esquerda) para movê-la.</p>
             </div>
             <div class="minimap-wrap bevel-in stone">
-                <div class="dock-caption">Setor Argonne</div>
-                <canvas id="miniMap" width="160" height="120" aria-label="Minimapa do teatro de operações"></canvas>
+                <div class="dock-caption mm-caption" id="miniCaption">Salisbury 1</div>
+                <canvas id="miniMap" width="208" height="124" aria-label="Minimapa"></canvas>
+                <p id="fieldNotes">Espaço pausa. Selecione um grupo, uma ordem e o destino ou o alvo.</p>
             </div>
         </div>
     </div>
-    <div id="endOverlay" class="end-overlay" role="dialog" aria-modal="true" aria-labelledby="endTitle" hidden>
-        <div class="end-card">
+
+    <div id="sideOverlay" class="end-overlay side-overlay" role="dialog" aria-modal="true" aria-labelledby="sideTitle">
+        <div class="end-card side-card">
             <div class="title-bar">
-                <span class="title-icon" aria-hidden="true"></span>
-                <span class="title-text">Operação encerrada</span>
+                <span class="title-icon"></span>
+                <span class="title-text">Salisbury Beach, 1945 — Campanha</span>
             </div>
             <div class="end-body">
-                <h2 id="endTitle">—</h2>
-                <p id="endReason" class="end-reason"></p>
-                <div id="endStats" class="end-stats"></div>
-                <div class="end-actions">
-                    <button class="win-btn default" type="button" onclick="location.reload()">Nova operação</button>
+                <h2 id="sideTitle">Escolha o seu lado</h2>
+                <p class="end-reason">A guerra não terminou em 1945. Cada batalha dura <strong>15 minutos</strong> em tempo real. O outro lado é comandado pelo computador. Cada lado tem a sua própria campanha gravada.</p>
+                <div class="side-choices">
+                    <button type="button" class="side-choice" id="pickGermany" data-side="Germany">
+                        <canvas class="side-emblem" width="120" height="72" data-side="Germany"></canvas>
+                        <b class="side-name" data-k="title"></b>
+                        <span class="side-flag" data-k="flag"></span>
+                        <span class="side-blurb" data-k="blurb"></span>
+                        <span class="side-leaders" data-k="leaders"></span>
+                        <span class="side-role" data-k="role"></span>
+                        <span class="side-save" id="saveGermany"></span>
+                    </button>
+                    <button type="button" class="side-choice" id="pickUS" data-side="Allies">
+                        <canvas class="side-emblem" width="120" height="72" data-side="Allies"></canvas>
+                        <b class="side-name" data-k="title"></b>
+                        <span class="side-flag" data-k="flag"></span>
+                        <span class="side-blurb" data-k="blurb"></span>
+                        <span class="side-leaders" data-k="leaders"></span>
+                        <span class="side-role" data-k="role"></span>
+                        <span class="side-save" id="saveAllies"></span>
+                    </button>
                 </div>
             </div>
         </div>
     </div>
-    <script src="/static/js/rules.js"></script>
+
+    <div id="briefingOverlay" class="end-overlay" role="dialog" aria-modal="true" aria-labelledby="briefingTitle" hidden>
+        <div class="end-card briefing-card">
+            <div class="title-bar">
+                <span class="title-icon"></span>
+                <span class="title-text" id="briefingHeader">Ordem de operações</span>
+            </div>
+            <div class="end-body">
+                <h2 id="briefingTitle">Missão 1 — Ocean Front</h2>
+                <div class="briefing-text" id="briefingText"></div>
+                <div class="end-actions">
+                    <button class="win-btn" type="button" id="backToSides">Trocar de lado</button>
+                    <button class="win-btn default" type="button" id="startMission">Iniciar missão</button>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <div id="debriefOverlay" class="end-overlay" role="dialog" aria-modal="true" hidden>
+        <div class="end-card briefing-card">
+            <div class="title-bar">
+                <span class="title-icon"></span>
+                <span class="title-text">Relatório de ação</span>
+            </div>
+            <div class="end-body">
+                <h2 id="debriefTitle">Depois da Ocean Front</h2>
+                <p id="debriefReason" class="end-reason"></p>
+                <pre id="debriefStats" class="end-stats"></pre>
+                <div class="end-actions">
+                    <button class="win-btn default" type="button" id="openMission2">Abrir briefing da missão 2</button>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <div id="mission2Overlay" class="end-overlay" role="dialog" aria-modal="true" hidden>
+        <div class="end-card briefing-card">
+            <div class="title-bar">
+                <span class="title-icon"></span>
+                <span class="title-text">Briefing — Missão 2</span>
+            </div>
+            <div class="end-body">
+                <h2>As dunas</h2>
+                <pre id="mission2Body" class="end-stats"></pre>
+                <p class="end-reason">Esta missão ainda não está jogável. O estado da campanha ficou gravado no navegador.</p>
+                <div class="end-actions">
+                    <button class="win-btn" type="button" onclick="location.reload()">Voltar ao início</button>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <script src="/static/js/campaign.js"></script>
+    <script src="/static/js/briefings.js"></script>
     <script src="/static/js/sprites.js"></script>
-    <script src="/static/js/map.js"></script>
-    <script src="/static/js/units.js"></script>
-    <script src="/static/js/game.js"></script>
+    <script src="/static/js/cc1-art.js"></script>
+    <script src="/static/js/salisbury-map.js"></script>
+    <script src="/static/js/game-rt.js"></script>
 </body>
 </html>
