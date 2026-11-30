@@ -163,77 +163,14 @@ class Unit {
     }
 
     draw(ctx, tileSize) {
-        const colors = {'Allies':'#7898a7','Germany':'#a9574b'};
-
-        // Modifica a cor baseado no estado de energia
-        let unitColor = colors[this.side];
-        if (this.energyState === 'tired') {
-            unitColor = this.side === 'Allies' ? '#8fa9b3' : '#bd7166';
-        } else if (this.energyState === 'exhausted') {
-            unitColor = this.side === 'Allies' ? '#a1b4b8' : '#cf958b';
+        if (typeof Sprites !== 'undefined') {
+            Sprites.drawUnit(ctx, this, tileSize);
+            return;
         }
-
-         ctx.fillStyle = '#202820';
-         ctx.strokeStyle = unitColor; ctx.lineWidth = 2;
-
-        // Draw different shapes for different unit types
-        switch(this.type) {
-            case 'soldier':
-                ctx.beginPath();
-                ctx.arc(
-                    this.x * tileSize + tileSize/2,
-                    this.y * tileSize + tileSize/2,
-                    tileSize/3,
-                    0,
-                    Math.PI * 2
-                );
-                ctx.fill(); ctx.stroke();
-                break;
-            case 'artillery':
-                ctx.fillRect(
-                    this.x * tileSize + tileSize/4,
-                    this.y * tileSize + tileSize/4,
-                    tileSize/2,
-                    tileSize/2
-                );
-                ctx.strokeRect(this.x * tileSize + tileSize/4, this.y * tileSize + tileSize/4, tileSize/2, tileSize/2); break;
-            case 'machinegun':
-                ctx.beginPath();
-                ctx.moveTo(this.x * tileSize + tileSize/2, this.y * tileSize + tileSize/4);
-                ctx.lineTo(this.x * tileSize + tileSize/4, this.y * tileSize + tileSize*3/4);
-                ctx.lineTo(this.x * tileSize + tileSize*3/4, this.y * tileSize + tileSize*3/4);
-                ctx.closePath(); ctx.fill(); ctx.stroke();
-                break;
-        }
-
-        // Draw health bar
-        ctx.fillStyle = '#252c26'; ctx.fillRect(this.x*tileSize,this.y*tileSize-5,tileSize,3);
-        ctx.fillStyle = this.health > 50 ? '#9ba96d' : '#b95b4d';
-        ctx.fillRect(
-            this.x * tileSize,
-            this.y * tileSize - 5,
-            tileSize * (this.health/100),
-            3
-        );
-
-        // Draw morale bar
-        ctx.fillStyle = '#c49a55';
-        ctx.fillRect(
-            this.x * tileSize,
-            this.y * tileSize - 9,
-            tileSize * (this.morale/100),
-            3
-        );
-
-        // Draw ammo bar
-        ctx.fillStyle = '#c4c7b1';
-        ctx.fillRect(
-            this.x * tileSize,
-            this.y * tileSize - 13,
-            tileSize * (this.ammo/100),
-            3
-        );
+        ctx.fillStyle = this.side === 'Allies' ? '#6b6a32' : '#5a5c52';
+        ctx.fillRect(this.x * tileSize + 8, this.y * tileSize + 8, 8, 8);
     }
 }
+
 
 if (typeof module !== 'undefined' && module.exports) module.exports = { Unit };
