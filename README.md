@@ -96,9 +96,10 @@ screenshots/, attached_assets/   imagens de referência do projeto
 ## Estética visual (Close Combat, 1996)
 
 A apresentação foi refeita no espírito do primeiro *Close Combat* (julho de 1996), sem alterar
-as regras de jogo — só o tamanho da quadrícula (de 40 para 32 px) e o zoom inicial (2×, com
-limite até 3×) mudaram, para que cada unidade apareça como um grupo de soldados individuais
-à escala próxima da de Close Combat, e não como um ícone com barras flutuantes.
+as regras de jogo — só o tamanho da quadrícula (48 px) e o zoom inicial (1,75×, até 3×)
+mudam, para uma escala próxima da vista de Close Combat. O terreno é pré-renderizado numa
+camada contínua (sem grelha visível), com ruído de gramado, sebes, muros, arame e trincheiras
+em ziguezague; as unidades são figurinhas individuais com direcção e linhas de ordem.
 
 - Mapa em pixel art procedural (gramado pontilhado, estradas de terra, bosques, casas de
   madeira, trincheiras, crateras, rio). `imageSmoothingEnabled` desligado / `image-rendering: pixelated`.
