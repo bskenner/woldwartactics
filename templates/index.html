@@ -49,10 +49,12 @@
                     <button class="rail-btn action-btn" type="button" onclick="game.setAction('hide')" title="Emboscar: oculto até o inimigo chegar perto"><svg viewBox="0 0 16 16" class="i-green"><path d="M1 12c2-5 5-8 7-8s5 3 7 8z"/><path d="M5 12h6v2H5z"/></svg><b>Emboscar</b></button>
                     <button class="rail-btn action-btn" type="button" onclick="game.setAction('retreat')" title="Recuar: rompe o contato"><svg viewBox="0 0 16 16" class="i-red"><path d="M8 15l6-7H10V1H6v7H2z"/></svg><b>Recuar</b></button>
                 </div>
-                <div class="force-box" title="Moral das forças">
+                <div class="force-box" title="Moral das forças: a sua (verde) e a do inimigo (vermelho)">
                     <div class="force-label">MORAL</div>
-                    <div class="force-row"><span class="swatch mine"></span><div class="force-bar"><i id="moraleMine"></i></div></div>
-                    <div class="force-row"><span class="swatch enemy"></span><div class="force-bar enemy"><i id="moraleEnemy"></i></div></div>
+                    <div class="force-meters">
+                        <div class="force-col"><div class="force-bar v"><i id="moraleMine"></i></div><span class="swatch mine"></span></div>
+                        <div class="force-col"><div class="force-bar v enemy"><i id="moraleEnemy"></i></div><span class="swatch enemy"></span></div>
+                    </div>
                 </div>
                 <button class="rail-btn pause-control" type="button" id="pauseBtn" title="Pausar (espaço)">Pausar</button>
                 <button class="rail-btn end-turn" type="button" id="endTurn" title="Encerrar a batalha">Encerrar</button>
@@ -68,7 +70,11 @@
                     <div class="detail-title"><span id="unitId" class="name-box">—</span><span id="unitType" class="type-line">Nenhuma unidade selecionada</span></div>
                     <pre id="unitInfo">Aguardando ordens.</pre>
                 </div>
-                <div class="sheet-head"><span></span><span>Soldado</span><span>Estado</span><span>Moral</span><span>Arma</span><span>AP</span></div>
+                <div class="fp-bars">
+                    <div class="fp-row"><span>Contra pessoal</span><div class="fp-bar"><i id="apBar"></i></div></div>
+                    <div class="fp-row"><span>Contra blindado</span><div class="fp-bar"><i id="atBar"></i></div></div>
+                </div>
+                <div class="sheet-head"><span></span><span>Nome</span><span>Posto</span><span>Arma</span><span>Mun.</span><span>Saúde</span><span>Moral</span><span>Fôlego</span></div>
                 <div id="soldierSheet" class="soldier-sheet"></div>
             </div>
             <div class="messages bevel-in stone">
@@ -77,7 +83,7 @@
             </div>
             <div class="minimap-wrap bevel-in stone">
                 <div class="dock-caption mm-caption" id="miniCaption">Salisbury 1</div>
-                <canvas id="miniMap" width="160" height="96" aria-label="Minimapa"></canvas>
+                <canvas id="miniMap" width="208" height="124" aria-label="Minimapa"></canvas>
                 <p id="fieldNotes">Espaço pausa. Selecione um grupo, uma ordem e o destino ou o alvo.</p>
             </div>
         </div>

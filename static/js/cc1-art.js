@@ -21,8 +21,43 @@ const CC1Art = (() => {
     const isBuilding = t => t === 'shop' || t === 'cottage' || t === 'brick';
     const pick = (pal, r) => pal[Math.min(pal.length - 1, (r * pal.length) | 0)];
 
-    const GRASS = [[20, 58, 18], [30, 76, 24], [40, 92, 30], [54, 108, 36]];
-    const GRASS_DRY = [[40, 66, 24], [52, 80, 28], [66, 92, 34], [80, 104, 40]];
+    const GRASS = [[26, 70, 20], [38, 92, 28], [52, 112, 34], [68, 130, 42], [88, 148, 50]];
+    const GRASS_DRY = [[44, 76, 24], [58, 92, 30], [74, 108, 36], [90, 122, 44], [108, 136, 52]];
+    const HAY = [[218, 178, 70], [200, 160, 56], [182, 140, 46], [160, 122, 42], [132, 100, 38]];
+    // Campos de feno-de-salina e trigo no lado de terra (centro e raios em casas).
+    const FIELDS = [
+        { cx: 11.5, cy: 1.6, rx: 4.6, ry: 1.9, seed: 1 },
+        { cx: 8.2, cy: 20.6, rx: 4.0, ry: 2.6, seed: 2 },
+        { cx: 14.8, cy: 6.2, rx: 2.8, ry: 1.25, seed: 3 },
+        { cx: 5.6, cy: 8.9, rx: 1.7, ry: 1.05, seed: 4 },
+        { cx: 1.9, cy: 8.7, rx: 1.6, ry: 1.3, seed: 5 },
+        { cx: 19.4, cy: 23.4, rx: 2.4, ry: 1.3, seed: 6 }
+    ];
+    // campo = superelipse girada (cantos de lavoura) com borda rasgada por ruído em duas escalas
+    function fieldAt(px, py, ts) {
+        for (let i = 0; i < FIELDS.length; i++) {
+            const f = FIELDS[i];
+            const ang = (hash(f.seed, 0, 299) - 0.5) * 0.5;
+            const ux = px / ts - f.cx, uy = py / ts - f.cy;
+            const rx = ux * Math.cos(ang) + uy * Math.sin(ang), ry = -ux * Math.sin(ang) + uy * Math.cos(ang);
+            const ax = Math.abs(rx / f.rx), ay = Math.abs(ry / f.ry);
+            if (ax > 1.5 || ay > 1.5) continue;
+            const d = Math.pow(ax, 3.2) + Math.pow(ay, 3.2);
+            const edge = 0.62 + 0.5 * fbm(px, py, 30, 300 + f.seed) + 0.28 * (vnoise(px, py, 6, 330 + f.seed) - 0.5);
+            if (d * edge < 0.85) return i;
+        }
+        return -1;
+    }
+    function hayPixel(px, py, f) {
+        const r = hash(px, py, 301), r2 = hash(px, py, 302);
+        const streak = vnoise(px * 4, py * 0.3, 9, 310 + f);
+        const patch = vnoise(px, py, 40, 320 + f);
+        if (r2 < 0.045) return [96, 72, 34];
+        if (r2 > 0.972) return [230, 210, 126];
+        if (r2 > 0.955) return [104, 112, 48];
+        const v = r * 0.62 + streak * 0.38 + (patch - 0.5) * 0.3;
+        return HAY[Math.max(0, Math.min(4, Math.floor((1 - v) * 5)))];
+    }
     const BROWN = [[92, 64, 30], [72, 50, 24], [112, 82, 42], [60, 40, 20]];
     const PLANK_SHOP = [[176, 110, 46], [158, 94, 38], [190, 124, 56], [140, 82, 32]];
     const PLANK_COTT = [[150, 118, 80], [132, 102, 66], [164, 132, 92], [118, 90, 58]];
@@ -89,6 +124,9 @@ const CC1Art = (() => {
         tankTracks(ctxBuf);
         ctxBuf.bmask = bmask;
         ctxBuf.noRoof = true;
+        courtyard(ctxBuf);
+        fieldHedges(ctxBuf, map);
+        dirtTracks(ctxBuf);
         decorLines(ctxBuf, map);
         beachWire(ctxBuf);
         landingCraft(ctxBuf);
@@ -149,14 +187,20 @@ const CC1Art = (() => {
             if (lx < 2 || lx >= 2 * ts - 2) return [46, 30, 14];
             return base.map(v => v + g);
         }
-        // grama
-        const n = fbm(px, py, 38, 1);
-        const patch = vnoise(px, py, 90, 2);
-        if (r2 < 0.05 + 0.11 * patch) return pick(BROWN, hash(px, py, 5));
-        if (r2 > 0.975) return [104, 132, 52];
-        const pal = patch > 0.72 ? GRASS_DRY : GRASS;
-        const v = n * 0.7 + r * 0.45 - 0.08;
-        return v < 0.28 ? pal[0] : v < 0.48 ? pal[1] : v < 0.7 ? pal[2] : pal[3];
+        // campos de feno/trigo sobre a grama
+        if (map) {
+            const f = fieldAt(px, py, ts);
+            if (f >= 0) return hayPixel(px, py, f);
+        }
+        // grama: ruído fino por pixel, mais clara e granulada
+        const n = fbm(px, py, 44, 1);
+        const patch = vnoise(px, py, 110, 2);
+        if (r2 < 0.03 + 0.06 * patch) return pick(BROWN, hash(px, py, 5));
+        if (r2 > 0.965) return [132, 160, 64];
+        if (r2 > 0.945) return [16, 42, 12];
+        const pal = patch > 0.74 ? GRASS_DRY : GRASS;
+        const v = n * 0.42 + r * 0.72 - 0.08;
+        return pal[Math.max(0, Math.min(4, Math.floor(v * 5)))];
     }
 
     function roofPixel(rect, lx, ly) {
@@ -166,7 +210,7 @@ const CC1Art = (() => {
             if (lx < 5 || ly < 5 || lx >= w - 5 || ly >= h - 5) {
                 const mortar = (ly % 4 === 0) || ((lx + (Math.floor(ly / 4) % 2) * 4) % 8 === 0);
                 if (lx < 1 || ly < 1 || lx >= w - 1 || ly >= h - 1) return [24, 16, 12];
-                return mortar ? [70, 56, 46] : (r > 0.5 ? [124, 58, 40] : [108, 50, 34]);
+                return mortar ? [44, 42, 38] : (r > 0.5 ? [128, 126, 118] : [104, 102, 96]);
             }
             const g = r < 0.2 ? [78, 76, 70] : r > 0.85 ? [130, 126, 116] : [100, 98, 90];
             if (lx > w * 0.3 && lx < w * 0.3 + 10 && ly > h * 0.4 && ly < h * 0.4 + 8) return [52, 52, 50];
@@ -379,15 +423,87 @@ const CC1Art = (() => {
         }
     }
 
+    // sebes que acompanham a borda irregular dos campos (com falhas, como nas sebes reais)
+    function fieldHedges(buf, map) {
+        const ts = buf.ts;
+        FIELDS.forEach((f, fi) => {
+            const steps = Math.round((f.rx + f.ry) * 90);
+            for (let k = 0; k < steps; k++) {
+                const a = k / steps * Math.PI * 2;
+                if (vnoise(k, fi * 50, 30, 330) < 0.42) continue;
+                const cx = f.cx * ts, cy = f.cy * ts;
+                const ex = Math.cos(a) * f.rx * ts, ey = Math.sin(a) * f.ry * ts;
+                let t = 0.4, last = -1;
+                for (; t < 1.6; t += 0.01) {
+                    const x = cx + ex * t, y = cy + ey * t;
+                    if (x < 0 || y < 0 || x >= buf.W || y >= buf.H) break;
+                    if (fieldAt(x, y, ts) !== fi) { last = t; break; }
+                }
+                if (last < 0) continue;
+                const x = cx + ex * last, y = cy + ey * last;
+                const tx = Math.floor(x / ts), ty = Math.floor(y / ts);
+                if (!map.terrain[ty] || (map.terrain[ty][tx] !== 'lot' && map.terrain[ty][tx] !== 'trees')) continue;
+                const r = 1.2 + vnoise(x, y, 4, 331) * 1.6 + (hash(k, fi, 332) > 0.93 ? 2 : 0);
+                for (let dy = -4; dy <= 4; dy++) for (let dx = -4; dx <= 4; dx++) {
+                    if (Math.hypot(dx, dy) > r) continue;
+                    const h = hash(x + dx | 0, y + dy | 0, 333);
+                    put(buf, x + dx, y + dy, h > 0.85 ? [62, 98, 32] : h > 0.4 ? [28, 50, 16] : [16, 32, 10]);
+                }
+                mul(buf, x + r + 1, y + r + 1, 0.65);
+            }
+        });
+    }
+
+    // trilhas de terra: tracejado marrom fino, em curva suave
+    const TRACKS = [
+        [[3.0, 11.0], [2.6, 7.4], [9.2, 3.7]],
+        [[11.2, 12.9], [7.6, 17.6], [9.6, 23.8]],
+        [[0.0, 13.6], [2.2, 14.0], [3.4, 17.2]],
+        [[18.4, 12.9], [16.6, 15.2], [15.0, 19.4]],
+        [[17.0, 8.0], [14.0, 7.8], [11.0, 6.4]]
+    ];
+    function dirtTracks(buf) {
+        const ts = buf.ts;
+        TRACKS.forEach((tr, ti) => {
+            const [a, b, c] = tr.map(p => [p[0] * ts, p[1] * ts]);
+            const len = Math.hypot(b[0] - a[0], b[1] - a[1]) + Math.hypot(c[0] - b[0], c[1] - b[1]);
+            for (let k = 0; k <= len; k++) {
+                const t = k / len, u = 1 - t;
+                const x = u * u * a[0] + 2 * u * t * b[0] + t * t * c[0];
+                const y = u * u * a[1] + 2 * u * t * b[1] + t * t * c[1];
+                if ((k + ti * 3) % 7 >= 5) continue;
+                // duas trilhas de roda, terra clara com borda escura
+                const dx = (2 * u * (b[0] - a[0]) + 2 * t * (c[0] - b[0])), dy = (2 * u * (b[1] - a[1]) + 2 * t * (c[1] - b[1]));
+                const dl = Math.hypot(dx, dy) || 1, nx = -dy / dl, ny = dx / dl;
+                [-2, 2].forEach(o => {
+                    put(buf, x + nx * o, y + ny * o, hash(k, ti + o, 340) > 0.5 ? [146, 112, 66] : [124, 92, 52]);
+                    if (hash(k, ti + o, 341) > 0.55) put(buf, x + nx * o * 1.5, y + ny * o * 1.5, [72, 52, 28]);
+                });
+            }
+        });
+    }
+
+    // pátio de pedra da delegacia (cinza pontilhado, muro baixo)
+    function courtyard(buf) {
+        const ts = buf.ts;
+        const x0 = Math.round(1.4 * ts), y0 = Math.round(14.1 * ts), x1 = Math.round(3.92 * ts), y1 = Math.round(16.9 * ts);
+        for (let y = y0; y < y1; y++) for (let x = x0; x < x1; x++) {
+            const r = hash(x, y, 350);
+            const edge = x - x0 < 2 || y - y0 < 2 || y1 - y < 3;
+            if (edge) { if ((x + y) % 3) put(buf, x, y, r > 0.5 ? [118, 116, 108] : [84, 82, 76]); else put(buf, x, y, [40, 38, 34]); continue; }
+            put(buf, x, y, r < 0.15 ? [86, 84, 80] : r > 0.85 ? [150, 148, 140] : r > 0.5 ? [124, 122, 116] : [108, 106, 100]);
+        }
+    }
+
     function craters(buf, map, bmask) {
         const ts = buf.ts;
         const list = [];
-        for (let i = 0; i < 70 && list.length < 30; i++) {
+        for (let i = 0; i < 160 && list.length < 70; i++) {
             const tx = Math.floor(hash(i, 0, 111) * map.width), ty = Math.floor(hash(i, 1, 111) * map.height);
             const t = map.terrain[ty][tx];
             if (!['lot', 'sand', 'dune', 'road'].includes(t)) continue;
             if ((map.objectives || []).some(o => Math.abs(o.x - tx) + Math.abs(o.y - ty) < 2)) continue;
-            list.push({ x: (tx + hash(i, 2, 111)) * ts, y: (ty + hash(i, 3, 111)) * ts, r: 3 + hash(i, 4, 111) * 5, s: i });
+            list.push({ x: (tx + hash(i, 2, 111)) * ts, y: (ty + hash(i, 3, 111)) * ts, r: 2.2 + hash(i, 4, 111) * 2.6, s: i });
         }
         list.forEach(c => {
             const R = c.r, out = R * 2.8;
@@ -397,14 +513,14 @@ const CC1Art = (() => {
                 if (x < 0 || y < 0 || x >= buf.W || y >= buf.H || bmask[y * buf.W + x]) continue;
                 const dd = Math.hypot(dx, dy) * (0.85 + vnoise(x, y, 3, c.s + 112) * 0.3);
                 const h = hash(x, y, 113);
-                if (dd < R * 0.55) put(buf, x, y, h > 0.7 ? [40, 30, 18] : [22, 16, 10]);
-                else if (dd < R) put(buf, x, y, h > 0.5 ? [84, 58, 30] : [62, 42, 22]);
+                if (dd < R * 0.55) put(buf, x, y, h > 0.7 ? [44, 24, 14] : [24, 14, 8]);
+                else if (dd < R) put(buf, x, y, h > 0.5 ? [96, 50, 28] : [70, 36, 20]);
                 else if (dd < out) {
                     const ang = Math.atan2(dy, dx);
                     const ray = Math.pow(0.5 + 0.5 * Math.cos(ang * K + phase), 6);
                     const fall = 1 - (dd - R) / (out - R);
-                    if (h < ray * fall * 0.95) put(buf, x, y, [46, 32, 18]);
-                    else if (h > 1 - 0.1 * fall) put(buf, x, y, [96, 70, 38]);
+                    if (h < ray * fall * 0.95) put(buf, x, y, [58, 30, 16]);
+                    else if (h > 1 - 0.12 * fall) put(buf, x, y, [110, 64, 34]);
                 }
             }
         });
@@ -432,46 +548,65 @@ const CC1Art = (() => {
     function crownList(map) {
         const ts = map.tileSize;
         const list = [];
+        const T = map.terrain;
+        const isTree = (x, y) => T[y] && T[y][x] === 'trees';
+        const nearObj = (tx, ty) => (map.objectives || []).some(o => Math.abs(o.x - tx) + Math.abs(o.y - ty) < 2);
         for (let ty = 0; ty < map.height; ty++) for (let tx = 0; tx < map.width; tx++) {
-            const t = map.terrain[ty][tx];
+            const t = T[ty][tx];
             if (t === 'trees') {
-                const n = 3 + Math.floor(hash(tx, ty, 131) * 3);
-                for (let i = 0; i < n; i++) list.push({ x: (tx + 0.1 + hash(tx, ty * 7 + i, 132) * 0.8) * ts, y: (ty + 0.1 + hash(tx * 7 + i, ty, 133) * 0.8) * ts, r: 9 + hash(i, tx + ty, 134) * 8, s: tx * 97 + ty * 13 + i });
-            } else if (t === 'lot' && hash(tx, ty, 135) > 0.8) {
-                const near = (map.objectives || []).some(o => Math.abs(o.x - tx) + Math.abs(o.y - ty) < 2);
-                if (!near) list.push({ x: (tx + 0.2 + hash(tx, ty, 136) * 0.6) * ts, y: (ty + 0.2 + hash(tx, ty, 137) * 0.6) * ts, r: 4 + hash(tx, ty, 138) * 4, s: tx * 31 + ty });
+                const n = 9 + Math.floor(hash(tx, ty, 131) * 5);
+                for (let i = 0; i < n; i++) list.push({ x: (tx - 0.05 + hash(tx, ty * 7 + i, 132) * 1.1) * ts, y: (ty - 0.05 + hash(tx * 7 + i, ty, 133) * 1.1) * ts, r: 4.5 + hash(i, tx + ty, 134) * 3.5, s: tx * 97 + ty * 13 + i });
+            } else if (t === 'lot' && !nearObj(tx, ty)) {
+                // orla irregular dos bosquetes
+                const edge = isTree(tx - 1, ty) || isTree(tx + 1, ty) || isTree(tx, ty - 1) || isTree(tx, ty + 1);
+                const n = edge ? Math.floor(hash(tx, ty, 139) * 5) : 0;
+                for (let i = 0; i < n; i++) list.push({ x: (tx + hash(tx, ty * 5 + i, 141) * 1) * ts, y: (ty + hash(tx * 5 + i, ty, 142) * 1) * ts, r: 3.5 + hash(i, tx, 143) * 3, s: tx * 53 + ty * 7 + i });
+                // arbustos e árvores isoladas no campo aberto
+                if (hash(tx, ty, 135) > 0.62) list.push({ x: (tx + 0.15 + hash(tx, ty, 136) * 0.7) * ts, y: (ty + 0.15 + hash(tx, ty, 137) * 0.7) * ts, r: 2.5 + hash(tx, ty, 138) * 2.5, s: tx * 31 + ty });
+                if (hash(tx, ty, 144) > 0.9) list.push({ x: (tx + 0.2 + hash(tx, ty, 145) * 0.6) * ts, y: (ty + 0.2 + hash(tx, ty, 146) * 0.6) * ts, r: 5 + hash(tx, ty, 147) * 3, s: tx * 37 + ty * 3 });
             }
         }
         return list.sort((a, b) => a.y - b.y);
     }
 
+    // paletas por copa: verde-escuro, verde-vivo, verde-amarelado e outonal
+    const CROWNS = [
+        [[12, 32, 10], [22, 54, 16], [36, 80, 24], [56, 108, 34], [92, 136, 50]],
+        [[16, 44, 12], [34, 84, 22], [58, 120, 34], [90, 152, 48], [134, 180, 70]],
+        [[30, 50, 14], [62, 90, 28], [100, 128, 42], [140, 160, 60], [182, 190, 92]],
+        [[40, 22, 10], [80, 44, 20], [120, 70, 30], [154, 100, 42], [186, 138, 64]]
+    ];
+
     function trees(buf, map, bmask) {
         const list = crownList(map);
         const shadow = new Uint8Array(buf.W * buf.H);
         list.forEach(c => {
-            const r = c.r * 1.05;
+            const r = c.r;
+            const ox = r * 0.55 + 2, oy = r * 0.65 + 2;
             for (let dy = -r; dy <= r; dy++) for (let dx = -r; dx <= r; dx++) {
-                if (Math.hypot(dx, dy) > r * (0.8 + vnoise(c.x + dx, c.y + dy, 5, c.s) * 0.3)) continue;
-                const x = Math.round(c.x + dx + c.r * 0.6 + 3), y = Math.round(c.y + dy + c.r * 0.7 + 3);
+                if (Math.hypot(dx, dy) > r * (0.82 + vnoise(c.x + dx, c.y + dy, 3, c.s) * 0.3)) continue;
+                const x = Math.round(c.x + dx + ox), y = Math.round(c.y + dy + oy);
                 if (x >= 0 && y >= 0 && x < buf.W && y < buf.H) shadow[y * buf.W + x] = 1;
             }
         });
-        for (let i = 0; i < shadow.length; i++) if (shadow[i] && !bmask[i]) mul(buf, i % buf.W, (i / buf.W) | 0, 0.45);
+        for (let i = 0; i < shadow.length; i++) if (shadow[i] && !bmask[i]) mul(buf, i % buf.W, (i / buf.W) | 0, 0.42);
         list.forEach(c => {
             const r = c.r;
+            const ph = hash(c.s, 7, 148);
+            const pal = ph < 0.42 ? CROWNS[0] : ph < 0.72 ? CROWNS[1] : ph < 0.9 ? CROWNS[2] : CROWNS[3];
             for (let dy = -r - 2; dy <= r + 2; dy++) for (let dx = -r - 2; dx <= r + 2; dx++) {
                 const x = Math.round(c.x + dx), y = Math.round(c.y + dy);
-                const edge = r * (0.78 + vnoise(x, y, 4, c.s + 3) * 0.38);
+                if (x < 0 || y < 0 || x >= buf.W || y >= buf.H || bmask[y * buf.W + x]) continue;
+                const edge = r * (0.8 + vnoise(x, y, 2.5, c.s + 3) * 0.34);
                 const dd = Math.hypot(dx, dy);
                 if (dd > edge) continue;
                 const light = (-dx * 0.6 - dy * 0.8) / r;
-                const clump = vnoise(x, y, 3.2, c.s + 5) - 0.5;
+                const clump = vnoise(x, y, 2.2, c.s + 5) - 0.5;
                 const h = hash(x, y, 139);
-                let v = 0.42 + light * 0.42 + clump * 0.7 + (h - 0.5) * 0.35;
-                if (dd > edge * 0.86) v -= c.r < 8 ? 0.15 : 0.35;
-                if (c.r < 8) v += 0.12;
-                let col = v < 0.12 ? LEAF[0] : v < 0.34 ? LEAF[1] : v < 0.58 ? LEAF[2] : v < 0.82 ? LEAF[3] : LEAF[4];
-                if (h > 0.93) col = hash(x, y, 140) > 0.5 ? [112, 66, 34] : [140, 92, 40];
+                let v = 0.46 + light * 0.4 + clump * 0.6 + (h - 0.5) * 0.55;
+                if (dd > edge * 0.84) v -= 0.3;
+                let col = pal[Math.max(0, Math.min(4, Math.floor(v * 5)))];
+                if (h > 0.95) col = hash(x, y, 140) > 0.5 ? [112, 60, 30] : [150, 96, 40];
                 put(buf, x, y, col);
             }
         });
@@ -540,12 +675,20 @@ const CC1Art = (() => {
                 if (pose === 'prone' && lx > 2.6 && lx < 5.6 && ly > 0.5 && ly < 1.4) col = [30, 26, 20];
                 if (pose === 'down' && inEllipse(lx, ly, -0.5, 1.6, 1.2, 0.9)) col = [150, 22, 16];
             } else {
+                // em pé / andando (walk1, walk2) / atirando / ajoelhado
                 const kneel = pose === 'kneel';
-                if (inEllipse(lx, ly, -0.5, 0, kneel ? 1.8 : 2.0, kneel ? 2.8 : 3.1)) col = (lx * -0.3 + ly * -0.95 > 0.5) ? kit.lit : (ly > 2.0 ? kit.dark : kit.body);
-                if (kneel && inEllipse(lx, ly, -2.4, 1.0, 1.4, 1.2)) col = kit.dark;
-                if (!kneel && inEllipse(lx, ly, -2.6, 0, 0.9, 1.8)) col = [40, 34, 24];
-                if (inEllipse(lx, ly, 0.6, -0.1, 1.65, 1.65)) col = (lx + ly < 0.2) ? kit.helmLit : kit.helm;
-                if (lx > 0.9 && lx < 5.4 && ly > 1.3 && ly < 2.2) col = [36, 30, 22];
+                const walk = pose === 'walk1' ? 1 : pose === 'walk2' ? -1 : 0;
+                if (inEllipse(lx, ly, -0.5, 0, kneel ? 1.6 : 1.75, kneel ? 2.5 : 2.75)) col = (lx * -0.3 + ly * -0.95 > 0.5) ? kit.lit : (ly > 1.8 ? kit.dark : kit.body);
+                if (kneel && inEllipse(lx, ly, -2.3, 0.9, 1.3, 1.1)) col = kit.dark;
+                if (!kneel && !walk) { if (inEllipse(lx, ly, -2.4, 0, 0.8, 1.6)) col = [40, 34, 24]; }
+                if (walk) {
+                    if (inEllipse(lx, ly, -2.2 + walk * 1.1, -0.9, 0.9, 0.7)) col = [40, 34, 24];
+                    if (inEllipse(lx, ly, -2.2 - walk * 1.1, 0.9, 0.9, 0.7)) col = [40, 34, 24];
+                }
+                if (inEllipse(lx, ly, 0.5, -0.1, 1.5, 1.5)) col = (lx + ly < 0.2) ? kit.helmLit : kit.helm;
+                const tip = pose === 'fire' ? 6.2 : 5.0;
+                if (lx > 0.9 && lx < tip && ly > 1.2 && ly < 2.1) col = [36, 30, 22];
+                if (pose === 'fire' && lx >= tip - 0.2 && lx < tip + 1.6 && ly > 0.6 && ly < 2.7) col = [255, 226, 90];
             }
             fill[j * S + i] = col;
         }
@@ -582,6 +725,18 @@ const CC1Art = (() => {
         return 'stand';
     }
 
+    // Cada homem tem a sua posição numa linha solta, perpendicular à frente do grupo.
+    function manOffsets(unit, n) {
+        const seed = (unit.id || 'x').split('').reduce((a, c) => a + c.charCodeAt(0), 0);
+        const out = [];
+        for (let i = 0; i < n; i++) {
+            const along = (i - (n - 1) / 2) * 8.5 + (hash(i, 1, seed) - 0.5) * 5;
+            const depth = (hash(i, 2, seed) - 0.5) * 9 + (i % 2 ? 3 : -2);
+            out.push({ along, depth });
+        }
+        return out;
+    }
+
     function drawSquad(ctx, unit, ts, timeSec) {
         if (typeof document === 'undefined') return;
         const crew = typeof Campaign !== 'undefined' ? Campaign.crewOf(unit) : [];
@@ -591,24 +746,69 @@ const CC1Art = (() => {
         const dir = dirOf(facing);
         const cx = (unit.x + 0.5) * ts, cy = (unit.y + 0.5) * ts;
         const ca = Math.cos(facing), sa = Math.sin(facing);
-        const cols = Math.ceil(n / 3);
         const pose = unit.surrendered ? 'stand' : poseOf(unit);
         const moving = !!unit.dest && pose === 'stand';
+        const t = timeSec || 0;
+        const firing = unit.lastFire != null && t - unit.lastFire < 0.5;
+        const offs = manOffsets(unit, n);
         for (let i = 0; i < n; i++) {
-            const row = i % 3, col = Math.floor(i / 3);
-            const jx = (hash(i, 1, unit.id.length * 13) - 0.5) * 5, jy = (hash(i, 2, unit.id.length * 13) - 0.5) * 5;
-            const lx = (col - (cols - 1) / 2) * -11 + jx;
-            const ly = (row - 1) * 11 + (col % 2) * 5 + jy;
+            const o = offs[i];
+            // eixo local: x = frente, y = lateral
+            const lx = o.depth, ly = o.along;
             let fx = cx + lx * ca - ly * sa, fy = cy + lx * sa + ly * ca;
-            if (moving && Math.floor((timeSec || 0) * 4 + i) % 2) { fx += ca * 0.7; fy += sa * 0.7; }
             const alive = crew[i] ? crew[i].alive : true;
-            const spr = figure(kitName, alive ? pose : 'down', dir);
+            let p = alive ? pose : 'down';
+            if (alive && moving) p = Math.floor(t * 5 + i * 0.7) % 2 ? 'walk1' : 'walk2';
+            if (alive && firing && !moving && p !== 'prone' && (i + Math.floor(t * 8)) % 3 === 0) p = 'fire';
+            const spr = figure(kitName, p, dir);
             ctx.drawImage(spr, Math.round(fx) - 7, Math.round(fy) - 7);
+            if (alive && firing && p === 'prone' && (i + Math.floor(t * 8)) % 3 === 0) {
+                ctx.fillStyle = '#ffe25a';
+                ctx.fillRect(Math.round(fx + ca * 6), Math.round(fy + sa * 6), 2, 2);
+            }
             if (unit.surrendered && alive) {
                 ctx.fillStyle = '#f0f0e8';
                 ctx.fillRect(Math.round(fx) - 1, Math.round(fy) - 6, 1, 2);
                 ctx.fillRect(Math.round(fx) + 1, Math.round(fy) - 6, 1, 2);
             }
+        }
+    }
+
+    // fumaça pontilhada (padrão em xadrez, como a paleta de 256 cores)
+    function drawSmoke(ctx, x, y, age, life, seed) {
+        const k = age / life;
+        const r = 4 + k * 16;
+        const a = Math.max(0, 0.75 * (1 - k));
+        const ox = x + k * 10, oy = y - k * 14;
+        for (let dy = -r; dy <= r; dy += 2) for (let dx = -r; dx <= r; dx += 2) {
+            const d = Math.hypot(dx, dy) / r;
+            if (d > 1) continue;
+            const h = hash(dx + seed, dy, 400 + Math.floor(age / 6));
+            if (h > (1 - d * 0.7) * 0.9) continue;
+            const g = h < 0.3 ? 70 : h < 0.6 ? 110 : 150;
+            ctx.fillStyle = `rgba(${g},${g},${g - 6},${a})`;
+            ctx.fillRect(Math.round(ox + dx), Math.round(oy + dy), 2, 2);
+        }
+    }
+
+    // cratera nova carimbada na camada do terreno, depois de uma granada
+    function stampCrater(layer, px, py, seed) {
+        if (!layer || !layer.getContext) return;
+        const ctx = layer.getContext('2d');
+        const R = 3 + hash(seed, 1, 410) * 2, out = R * 2.8;
+        const phase = hash(seed, 2, 410) * 6.28, K = 7 + Math.floor(hash(seed, 3, 410) * 4);
+        for (let dy = -out; dy <= out; dy++) for (let dx = -out; dx <= out; dx++) {
+            const dd = Math.hypot(dx, dy);
+            const h = hash(dx + seed * 7, dy, 411);
+            let col = null;
+            if (dd < R * 0.55) col = h > 0.7 ? '#2c180e' : '#180e08';
+            else if (dd < R) col = h > 0.5 ? '#60321c' : '#462414';
+            else if (dd < out) {
+                const ray = Math.pow(0.5 + 0.5 * Math.cos(Math.atan2(dy, dx) * K + phase), 6);
+                const fall = 1 - (dd - R) / (out - R);
+                if (h < ray * fall * 0.95) col = '#3a1e10';
+            }
+            if (col) { ctx.fillStyle = col; ctx.fillRect(Math.round(px + dx), Math.round(py + dy), 1, 1); }
         }
     }
 
@@ -727,7 +927,7 @@ const CC1Art = (() => {
 
     return {
         hash, vnoise, fbm, paintTerrain, groundPixel, roofPixel, buildingRects, crownList, DECOR_LINES,
-        drawObjective, drawSquad, drawTank, drawEmblem, renderFigure, dirOf, poseOf, KITS
+        drawObjective, drawSquad, drawSmoke, stampCrater, manOffsets, fieldAt, FIELDS, TRACKS, drawTank, drawEmblem, renderFigure, dirOf, poseOf, KITS
     };
 })();
 

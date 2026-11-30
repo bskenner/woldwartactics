@@ -160,7 +160,6 @@ const SalisburyMap = (() => {
             if (typeof CC1Art !== 'undefined') {
                 const art = CC1Art.paintTerrain(this);
                 if (art) ctx.drawImage(art, 0, 0);
-                this.paintSigns(ctx);
             } else this.paintAll(ctx, false);
             return c;
         }
@@ -344,6 +343,35 @@ const SalisburyMap = (() => {
             }
         }
 
+        // nomes dos edifícios em texto branco com sombra, direto no mapa (como no CC1)
+        labels() {
+            if (this._labels) return this._labels;
+            const ts = this.tileSize;
+            const out = [];
+            const isObj = (x, y, bw, bh) => (this.objectives || []).some(o => o.x >= x && o.x < x + bw && o.y >= y && o.y < y + bh);
+            (this.shopMeta || []).forEach(([x, y, bw, bh, si]) => {
+                if (isObj(x, y, bw, bh)) return;
+                out.push({ text: (SIGNS[si] || SIGNS[0]).label, x: (x + bw / 2) * ts, y: (y + bh / 2) * ts - 6 });
+            });
+            out.push({ text: 'DELEGACIA', x: 5.5 * ts, y: 15.5 * ts - 6 });
+            out.push({ text: 'Chalés da Ocean Front', x: 20.6 * ts, y: 1.5 * ts });
+            this._labels = out;
+            return out;
+        }
+
+        drawLabels(ctx) {
+            ctx.font = 'bold 9px Tahoma, sans-serif';
+            ctx.textAlign = 'center';
+            ctx.textBaseline = 'middle';
+            this.labels().forEach(l => {
+                ctx.fillStyle = '#000';
+                ctx.fillText(l.text, l.x + 1, l.y + 1);
+                ctx.fillStyle = '#f4f4ec';
+                ctx.fillText(l.text, l.x, l.y);
+            });
+            ctx.textAlign = 'left';
+        }
+
         neighbors(x, y, typ) {
             const g = (xx, yy) => this.terrain[yy] && this.terrain[yy][xx] === typ;
             return { left: g(x - 1, y), right: g(x + 1, y), top: g(x, y - 1), bottom: g(x, y + 1) };
@@ -365,6 +393,7 @@ const SalisburyMap = (() => {
                     });
                 });
             }
+            this.drawLabels(ctx);
             // objetivos
             this.objectives.forEach(o => {
                 const ts = this.tileSize;

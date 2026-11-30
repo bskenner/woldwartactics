@@ -126,3 +126,13 @@ O outro lado fica com a IA. Os dois lados vivem a mesma história, com os mesmos
 **Ritmo.** Para caber em 15 minutos, a infantaria anda ~0,42 casa/s e o tanque ~0,6. A IA alemã ataca em lanços (avança 3–4 casas, para 16–32 s, responde ao fogo) e poupa o canhão (só depois de 30 s, a até 6 casas, uma granada a cada 40 s). Os grupos do jogador respondem ao fogo sozinhos; o canhão do tanque nunca dispara sem ordem.
 
 **Visual.** Terreno pintado pixel a pixel (`static/js/cc1-art.js`): grama pontilhada de verdes e marrons, bosquetes de copas redondas com sombra, sebes, muros de pedra, cercas e trincheiras finas, crateras com raios de terra, telhados de tábuas alaranjadas com vigas, arame farpado e uma barcaça de desembarque encalhada. Soldados de poucos pixels (verde-oliva americano, cinza-campo alemão). Barra de comandos estreita à direita com ícones quadrados e moral das forças; painel inferior em quatro partes (lista de grupos com estado colorido, soldados com arma e munição AP, mensagens, minimapa).
+
+## Passe visual 3 (estética "Off the Beach" do CC1)
+
+- Terreno pré-renderizado uma vez: grama granulada clara, campos de feno/trigo ocre com borda rasgada e sebes, trilhas de terra tracejadas, muros de pedra cinza, pátio de pedra da delegacia, arvoredos densos de copas pequenas (verde e outono) com sombra a sudeste, arbustos soltos e muitas crateras pequenas avermelhadas.
+- Nomes dos prédios em texto branco com sombra direto no mapa.
+- Soldados individuais em linha solta, com animação de passo, deitado e clarão de tiro.
+- Grupo selecionado mostra ícone e nome; ordem de tiro mostra linha vermelha até o alvo.
+- Inimigos fora da linha de visão ficam ocultos no mapa e no minimapa (revelados por 3 s ao atirar).
+- Granadas de canhão carimbam crateras novas no terreno e soltam fumaça; tanques destruídos fumegam.
+- Painel: barras "Contra pessoal" / "Contra blindado", ficha com posto (Líder/Soldado), munição, saúde, moral e fôlego; medidor vertical de moral das forças; botões verdes/vermelhos com texto amarelo; minimapa maior.

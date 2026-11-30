@@ -413,8 +413,11 @@ const Campaign = (() => {
             else if (weapon === '—') ammo = null;
             else ammo = Math.round((WEAPON_AMMO[weapon] || 40) * Math.max(0, unit.ammo == null ? 100 : unit.ammo) / 100);
             const wounded = alive && i === healthy - 1 && frac > 0 && frac < 0.5;
+            const fat = unit.fatigue || 0;
             return {
                 name, role, weapon, ammo, alive, leader: i === 0,
+                rank: i === 0 ? 'Líder' : 'Soldado',
+                stamina: !alive ? '—' : fat < 0.35 ? 'Descansado' : fat < 0.7 ? 'Cansado' : 'Exausto',
                 health: !alive ? 'Baixa' : wounded ? 'Ferido' : 'Saudável',
                 morale: !alive ? '—' : unit.surrendered ? 'Rendido' : moraleText
             };
@@ -429,15 +432,39 @@ const Campaign = (() => {
         if (!unit.present) return { label: 'Em trânsito', tone: 'grey' };
         const ms = moraleState(unit);
         if (ms === 'panic') return { label: 'Em pânico', tone: 'red' };
-        if (ms === 'pinned') return { label: 'Imobilizada', tone: 'orange' };
+        if (ms === 'pinned') return { label: 'Imobilizada', tone: 'red' };
         if (ms === 'shaken' || (unit.suppression || 0) >= 40) return { label: 'Suprimida', tone: 'orange' };
         if (unit.type === 'tank' && (unit.gunEmpty || unit.shells <= 0)) return { label: 'Canhão vazio', tone: 'yellow' };
         if (unit.dest && unit.order === 'retreat') return { label: 'Recuando', tone: 'yellow' };
         if (unit.dest && unit.order === 'run') return { label: 'Correndo', tone: 'yellow' };
         if (unit.dest) return { label: 'Reposicionando', tone: 'green' };
         if (unit.order === 'hide') return { label: 'Emboscada', tone: 'green' };
-        if (unit.order === 'defend') return { label: 'Em defesa', tone: 'green' };
+        if (unit.order === 'defend') return { label: 'Cobrindo', tone: 'green' };
         return { label: 'Aguardando', tone: 'green' };
+    }
+
+    // Poder de fogo contra pessoal / contra blindados (0–100), como as barras do CC1.
+    const AP_VALUE = {
+        'Kar98k': 3, 'M1917 Enfield': 3, 'Springfield': 3, 'Garand': 4, 'Carabina M1': 3, 'MP 40': 5, 'Thompson': 5,
+        'StG 44': 6, 'BAR': 7, 'MG 42': 11, 'MG 34': 8, '.30 cal coax': 8, 'Panzerfaust': 1, 'Carga': 1,
+        'KwK 40 L/48': 4, '75 mm M3': 4
+    };
+    const AT_VALUE = { 'Panzerfaust': 30, 'Carga': 22 };
+    function firepower(unit) {
+        if (!unit || !unit.alive || unit.surrendered) return { ap: 0, at: 0 };
+        const rows = crewOf(unit).filter(r => r.alive);
+        let ap = 0, at = 0, cannon = false;
+        rows.forEach(r => {
+            const has = r.ammo == null ? false : r.ammo > 0;
+            if (!has) return;
+            ap += AP_VALUE[r.weapon] || 0;
+            if (AT_VALUE[r.weapon]) at += AT_VALUE[r.weapon];
+            if ((r.weapon === 'KwK 40 L/48' || r.weapon === '75 mm M3') && !cannon) {
+                cannon = true;
+                at += (r.weapon === 'KwK 40 L/48' ? 100 : 85) * Math.min(1, (unit.shells || 0) / TANK_SHELLS);
+            }
+        });
+        return { ap: Math.min(100, Math.round(ap * 100 / 30)), at: Math.min(100, Math.round(at)) };
     }
 
     function forceMorale(state, side) {
@@ -503,7 +530,7 @@ const Campaign = (() => {
         STORAGE_KEY, STORAGE_KEYS, TANK_SHELLS, CANNON_RANGE, MORALE_LABEL, BATTLE_SECONDS, SHERMAN_MISSION, SIDE_INFO,
         GERMAN_ROSTER, AMERICAN_ROSTER, CREWS,
         initialState, makeUnit, tankOf, unitById, sideOf, enemyOf, storageKey, shermanAvailable,
-        timeLeft, formatClock, resolveTimeout, outcomeFor, crewOf, teamStatus, forceMorale,
+        timeLeft, formatClock, resolveTimeout, outcomeFor, crewOf, teamStatus, forceMorale, firepower,
         fireCannon, syncTankShells,
         moraleState, moraleLabel, applyFatigue, applySuppression, decaySuppression,
         applyHit, checkSurrender, manhattan, inBounds, terrainAt, blocksLos, hasLos,

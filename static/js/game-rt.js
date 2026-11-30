@@ -29,6 +29,9 @@ class SalisburyGame {
         this.stoneReady = false;
         this.logEntries = [];
         this.lastAiCannon = -99;
+        this.visible = new Set();
+        this.hover = null;
+        this._visAcc = 0;
         this.updateCanvasSize();
         this.setupEvents();
         this.centerOn(24, 12);
@@ -162,7 +165,16 @@ class SalisburyGame {
             if (u.cooldown > 0) u.cooldown -= dt;
             this.stepMove(u, dt);
             u.inside = this.isInside(u);
+            const ms = Campaign.moraleState(u);
+            if (u._ms && ms !== u._ms && (this.mine(u) || this.visible.has(u.id))) {
+                if (ms === 'panic') this.log(this.teamName(u), `${this.teamName(u)} está em pânico!`, 'red');
+                else if (ms === 'pinned') this.log(this.teamName(u), `${this.teamName(u)} está imobilizado!`, 'red');
+                else if (ms === 'ok' && (u._ms === 'pinned' || u._ms === 'panic')) this.log(this.teamName(u), 'Recuperou o controle.', 'green');
+            }
+            u._ms = ms;
         });
+        this._visAcc += dt;
+        if (this._visAcc >= 0.25) { this._visAcc = 0; this.computeVisibility(); }
         this.tickAi(dt);
         this.checkObjectives();
         this.checkEnd();
@@ -170,6 +182,25 @@ class SalisburyGame {
         this.effects = this.effects.filter(e => e.life > 0);
         this.orderLines.forEach(l => { l.life -= 1; });
         this.orderLines = this.orderLines.filter(l => l.life > 0);
+    }
+
+    // Inimigos só aparecem no mapa quando algum grupo seu tem linha de visão (ou logo depois de atirarem).
+    computeVisibility() {
+        const vis = new Set();
+        const mine = this.state.units.filter(m => this.mine(m) && m.present && m.alive && !m.surrendered);
+        this.state.units.forEach(u => {
+            if (this.mine(u) || !u.present) return;
+            if ((u.revealUntil || 0) > this.elapsed) { vis.add(u.id); return; }
+            if (mine.some(m => Campaign.hasLos(this.map, m.x, m.y, u.x, u.y))) vis.add(u.id);
+        });
+        this.visible = vis;
+        return vis;
+    }
+
+    seen(u) {
+        if (this.mine(u)) return true;
+        if (this.phase === 'debrief' || this.phase === 'mission2' || this.phase === 'select') return true;
+        return this.visible.has(u.id);
     }
 
     isInside(u) {
@@ -371,6 +402,9 @@ class SalisburyGame {
         }
         let emptyNote = false;
         const who = this.teamName(shooter), tgt = this.teamName(target);
+        shooter.lastFire = this.elapsed;
+        if (!this.mine(shooter)) shooter.revealUntil = this.elapsed + 3;
+        else this.addEffect('fireline', { x0: shooter.x, y0: shooter.y, x1: target.x, y1: target.y, life: 50 });
         if (shooter.type === 'tank') {
             const r = Campaign.fireCannon(shooter);
             Campaign.syncTankShells(this.state);
@@ -391,6 +425,14 @@ class SalisburyGame {
         this.addEffect('tracer', { x0: shooter.x, y0: shooter.y, x1: target.x, y1: target.y, side: shooter.side, life: 36 });
         shooter.facing = Math.atan2(target.y - shooter.y, target.x - shooter.x);
         shooter.cooldown = shooter.type === 'tank' ? 2.2 : 3.5;
+        if (shooter.type === 'tank') {
+            // granada: cratera nova no terreno e fumaça
+            const ts = this.tileSize;
+            const seed = Math.floor(this.elapsed * 100) % 9973;
+            const jx = (CC1Art.hash(seed, 1, 5) - 0.5) * ts * 0.6, jy = (CC1Art.hash(seed, 2, 5) - 0.5) * ts * 0.6;
+            CC1Art.stampCrater(this.map.layer, (target.x + 0.5) * ts + jx, (target.y + 0.5) * ts + jy, seed);
+            for (let i = 0; i < 3; i++) this.addEffect('smoke', { x: target.x, y: target.y, ox: jx + (i - 1) * 6, oy: jy + i * 3, life: 220 + i * 40, seed: seed + i });
+        }
         if (res.killed) {
             this.addEffect('explosion', { x: target.x, y: target.y, life: 28 });
             this.log(who, `Eliminou ${tgt}.`, 'red');
@@ -551,7 +593,7 @@ class SalisburyGame {
             }
             u.order = action;
             u.dest = null;
-            this.log(this.teamName(u), action === 'defend' ? 'Em defesa.' : 'Emboscada armada.', 'green');
+            this.log(this.teamName(u), action === 'defend' ? 'Cobrindo.' : 'Emboscada armada.', 'green');
             this.refreshHud();
         }
     }
@@ -577,6 +619,10 @@ class SalisburyGame {
             return;
         }
         if (act === 'shoot') {
+            if (clicked && clicked.side !== u.side && !this.seen(clicked)) {
+                this.notify('Sem alvo visível aí.');
+                return;
+            }
             if (!clicked || clicked.side === u.side) {
                 this.notify('Selecione um alvo inimigo.');
                 return;
@@ -605,7 +651,8 @@ class SalisburyGame {
             return;
         }
         const occ = this.unitAt(tx, ty);
-        if (occ && occ !== u) { this.notify('Posição ocupada.'); return; }
+        if (occ && occ !== u && this.seen(occ)) { this.notify('Posição ocupada.'); return; }
+        if (occ && occ !== u) { this.notify('Algo bloqueia o caminho.'); return; }
         u.order = act === 'run' ? 'run' : 'move';
         u.dest = { x: tx, y: ty };
         this.log(this.teamName(u), act === 'run' ? 'Correndo.' : 'Avançando.', 'green');
@@ -687,6 +734,15 @@ class SalisburyGame {
             const y = Math.floor(((e.clientY - rect.top) * sy + this.viewportY) / (this.tileSize * this.zoomLevel));
             this.handleClick(x, y);
         });
+        this.canvas.addEventListener('mousemove', (e) => {
+            const rect = this.canvas.getBoundingClientRect();
+            const sx = this.canvas.width / rect.width, sy = this.canvas.height / rect.height;
+            this.hover = {
+                x: Math.floor(((e.clientX - rect.left) * sx + this.viewportX) / (this.tileSize * this.zoomLevel)),
+                y: Math.floor(((e.clientY - rect.top) * sy + this.viewportY) / (this.tileSize * this.zoomLevel))
+            };
+        });
+        this.canvas.addEventListener('mouseleave', () => { this.hover = null; });
         this.canvas.addEventListener('wheel', (e) => {
             e.preventDefault();
             this.handleZoom(e.deltaY > 0 ? -1 : 1);
@@ -755,17 +811,47 @@ class SalisburyGame {
         });
         const t = this.elapsed;
         // os mortos ficam no chão, como no CC1
-        this.state.units.filter(u => u.present).forEach(u => {
+        if (this.phase === 'battle' && !this._visInit) { this._visInit = true; this.computeVisibility(); }
+        this.state.units.filter(u => u.present && this.seen(u)).forEach(u => {
             const view = Object.assign({}, u, { x: u.px, y: u.py });
             if (u.type === 'tank') CC1Art.drawTank(ctx, view, this.tileSize);
             else CC1Art.drawSquad(ctx, view, this.tileSize, t);
         });
+        const ts = this.tileSize;
+        // destroços fumegantes
+        this.state.units.filter(u => u.present && u.type === 'tank' && (!u.alive || u.lost)).forEach((u, k) => {
+            for (let i = 0; i < 3; i++) CC1Art.drawSmoke(ctx, (u.px + 0.5) * ts, (u.py + 0.5) * ts, (t * 40 + i * 80) % 240, 240, k * 7 + i);
+        });
         if (this.selected) this.drawSelection(ctx, this.selected);
+        this.drawFireLine(ctx);
         this.effects.forEach(e => {
-            if (typeof Sprites !== 'undefined') Sprites.drawEffect(ctx, e, this.tileSize);
+            if (e.type === 'smoke') CC1Art.drawSmoke(ctx, (e.x + 0.5) * ts + e.ox, (e.y + 0.5) * ts + e.oy, e.maxLife - e.life, e.maxLife, e.seed);
+            else if (e.type === 'fireline') this.drawRedLine(ctx, e.x0, e.y0, e.x1, e.y1, e.life / e.maxLife);
+            else if (typeof Sprites !== 'undefined') Sprites.drawEffect(ctx, e, ts);
         });
         ctx.restore();
         this.refreshHudSoft();
+    }
+
+    drawRedLine(ctx, x0, y0, x1, y1, alpha) {
+        const ts = this.tileSize;
+        const ax = (x0 + 0.5) * ts, ay = (y0 + 0.5) * ts, bx = (x1 + 0.5) * ts, by = (y1 + 0.5) * ts;
+        const len = Math.hypot(bx - ax, by - ay);
+        ctx.fillStyle = `rgba(230,30,20,${alpha == null ? 1 : alpha})`;
+        for (let k = 0; k < len; k += 2) {
+            if ((k / 2) % 4 === 3) continue;
+            ctx.fillRect(Math.round(ax + (bx - ax) * k / len), Math.round(ay + (by - ay) * k / len), 2, 2);
+        }
+    }
+
+    // linha vermelha de tiro enquanto o jogador escolhe o alvo
+    drawFireLine(ctx) {
+        const u = this.selected;
+        if (!u || this.currentAction !== 'shoot' || !this.hover || this.phase !== 'battle') return;
+        this.drawRedLine(ctx, u.px, u.py, this.hover.x, this.hover.y, 0.9);
+        const ts = this.tileSize, x = this.hover.x * ts + ts / 2, y = this.hover.y * ts + ts / 2;
+        ctx.fillStyle = '#e62014';
+        ctx.fillRect(x - 6, y, 4, 1); ctx.fillRect(x + 3, y, 4, 1); ctx.fillRect(x, y - 6, 1, 4); ctx.fillRect(x, y + 3, 1, 4);
     }
 
     drawSelection(ctx, u) {
@@ -775,6 +861,17 @@ class SalisburyGame {
         [[x, y, k, 1], [x, y, 1, k], [x + s - k, y, k, 1], [x + s - 1, y, 1, k],
             [x, y + s - 1, k, 1], [x, y + s - k, 1, k], [x + s - k, y + s - 1, k, 1], [x + s - 1, y + s - k, 1, k]]
             .forEach(r => ctx.fillRect(r[0], r[1], r[2], r[3]));
+        // ícone e nome do grupo, como no CC1
+        const name = this.teamName(u);
+        ctx.font = 'bold 9px Tahoma, sans-serif';
+        ctx.textBaseline = 'top';
+        const w = ctx.measureText(name).width;
+        const lx = Math.round(u.px * ts + ts / 2 - (w + 12) / 2), ly = y - 14;
+        const tone = { green: '#28a428', yellow: '#d0c020', orange: '#e07818', red: '#d02020', grey: '#6a6a64' }[Campaign.teamStatus(u).tone];
+        ctx.fillStyle = '#000'; ctx.fillRect(lx - 1, ly - 1, 10, 10);
+        ctx.fillStyle = tone; ctx.fillRect(lx, ly, 8, 8);
+        ctx.fillStyle = '#000'; ctx.fillText(name, lx + 12, ly);
+        ctx.fillStyle = '#f4f4ec'; ctx.fillText(name, lx + 11, ly - 1);
     }
 
     refreshHudSoft() {
@@ -811,8 +908,8 @@ class SalisburyGame {
         if (phase) phase.textContent = this.phase === 'select' ? 'Fase: Escolha de lado' : this.phase === 'briefing' ? 'Fase: Briefing'
             : this.gameOver ? 'Fase: Encerrada' : this.paused ? 'Fase: Pausa' : 'Fase: Combate';
         const mm = document.getElementById('moraleMine'), me = document.getElementById('moraleEnemy');
-        if (mm) mm.style.width = Campaign.forceMorale(this.state, this.side) + '%';
-        if (me) me.style.width = Campaign.forceMorale(this.state, this.enemy) + '%';
+        if (mm) mm.style.height = Campaign.forceMorale(this.state, this.side) + '%';
+        if (me) me.style.height = Campaign.forceMorale(this.state, this.enemy) + '%';
         if (!this._miniAcc || performance.now() - this._miniAcc > 250) {
             this._miniAcc = performance.now();
             this.drawMiniMap();
@@ -867,12 +964,12 @@ class SalisburyGame {
         }
         if (typeEl) typeEl.textContent = u ? (u.type === 'tank' ? `${u.id === 'sherman' ? 'Sherman M4A3' : 'Panzer IV'} «${u.name}» · ${u.origin}` : u.origin) : 'Nenhuma unidade selecionada';
         if (info) {
-            info.textContent = u ? [
-                `Estado: ${Campaign.teamStatus(u).label}`,
-                `Moral: ${Campaign.moraleLabel(u)} (${Math.round(u.morale)})`,
-                `Fadiga: ${Math.round(u.fatigue * 100)}%`
-            ].join('\n') : 'Clique num grupo seu.';
+            info.textContent = u ? `${Campaign.teamStatus(u).label} · moral ${Math.round(u.morale)} · fadiga ${Math.round(u.fatigue * 100)}%` : 'Clique num grupo seu.';
         }
+        const fp = u ? Campaign.firepower(u) : { ap: 0, at: 0 };
+        const apEl = document.getElementById('apBar'), atEl = document.getElementById('atBar');
+        if (apEl) apEl.style.width = fp.ap + '%';
+        if (atEl) atEl.style.width = fp.at + '%';
         const p = document.getElementById('unitPortrait');
         if (p) this.paintTeamIcon(p, u);
         const sheet = document.getElementById('soldierSheet');
@@ -881,10 +978,10 @@ class SalisburyGame {
             else {
                 const rows = Campaign.crewOf(u);
                 const cell = (txt) => {
-                    const cls = /Baixa|Rendido|pânico/.test(txt) ? 'bad' : /Ferido|Abalado|Imobilizado/.test(txt) ? 'mid' : 'ok';
+                    const cls = /Baixa|Rendido|pânico|Exausto/.test(txt) ? 'bad' : /Ferido|Abalado|Imobilizado|Cansado/.test(txt) ? 'mid' : 'ok';
                     return `<span class="cell ${cls}">${txt}</span>`;
                 };
-                sheet.innerHTML = rows.map(r => `<div class="sheet-row ${r.alive ? '' : 'casualty'}"><span class="rk">${r.leader ? '<i class="chev"></i>' : ''}</span><span class="sn">${r.name}<small>${r.role}</small></span>${cell(r.health)}${cell(r.morale)}<span class="sw">${r.weapon}</span><span class="sa">${r.ammo == null ? '—' : r.ammo}</span></div>`).join('');
+                sheet.innerHTML = rows.map(r => `<div class="sheet-row ${r.alive ? '' : 'casualty'}"><span class="rk">${r.leader ? '<i class="chev"></i>' : ''}</span><span class="sn">${r.name}</span><span class="sr">${r.rank}</span><span class="sw">${r.weapon}</span><span class="sa">${r.ammo == null ? '—' : r.ammo}</span>${cell(r.health)}${cell(r.morale)}${cell(r.stamina)}</div>`).join('');
             }
         }
     }
@@ -931,7 +1028,7 @@ class SalisburyGame {
         });
         this.fieldUnits().forEach(u => {
             if (!u.alive && !u.surrendered) return;
-            if (!this.mine(u) && this.phase === 'battle' && !this.visibleToPlayer(u)) return;
+            if (!this.seen(u)) return;
             ctx.fillStyle = '#000';
             ctx.fillRect(Math.floor(u.px * sx) - 1, Math.floor(u.py * sy) - 1, 4, 4);
             ctx.fillStyle = this.mine(u) ? '#3cfc3c' : '#fc3c3c';
