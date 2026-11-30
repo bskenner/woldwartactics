@@ -2,8 +2,8 @@ class Game {
     constructor() {
         this.canvas = document.getElementById('gameCanvas');
         this.ctx = this.canvas.getContext('2d');
-        this.tileSize = 32;
-        this.zoomLevel = 2;
+        this.tileSize = 48;
+        this.zoomLevel = 1.75;
         this.map = new GameMap(40, 30, this.tileSize); // Mapa maior para comportar mais unidades
         this.units = [];
         this.selectedUnit = null;
@@ -23,6 +23,8 @@ class Game {
         this.toastTimer = null;
         this.dragMoved = false;
         this.effects = [];
+        this.orderLines = [];
+        this.stoneReady = false;
 
         this.initializeGame();
         this.setupEventListeners();
@@ -318,6 +320,8 @@ class Game {
             return;
         }
         const from = this.coord(unit.x, unit.y);
+        this.faceToward(unit, x, y);
+        this.addOrderLine('move', unit.x, unit.y, x, y, unit.side);
         unit.x = x;
         unit.y = y;
         this.log(`${Rules.SIDE_NAMES[unit.side]}: ${Rules.TYPE_NAMES[unit.type]} reposicionada ${from} → ${this.coord(x, y)}.`);
@@ -338,16 +342,13 @@ class Game {
         if (this.gamePhase === 'setup' && !this.gameOver) this.drawDeployZone();
         this.units.forEach(unit => unit.draw(this.ctx, this.tileSize));
 
-        // Destaque fino da unidade selecionada (não usa as barras grandes antigas).
-        if (this.selectedUnit) {
-            this.ctx.strokeStyle = '#ffe14a';
-            this.ctx.lineWidth = 1;
-            this.ctx.strokeRect(
-                this.selectedUnit.x * this.tileSize + 0.5,
-                this.selectedUnit.y * this.tileSize + 0.5,
-                this.tileSize - 1,
-                this.tileSize - 1
-            );
+        this.orderLines = this.orderLines.filter(l => (l.life -= 1) > 0);
+        this.orderLines.forEach(line => {
+            if (typeof Sprites !== 'undefined') Sprites.drawOrderLine(this.ctx, line, this.tileSize);
+        });
+
+        if (this.selectedUnit && typeof Sprites !== 'undefined') {
+            Sprites.drawSelection(this.ctx, this.selectedUnit, this.tileSize);
         }
 
         this.tickEffects();
@@ -464,6 +465,93 @@ class Game {
         });
         this.drawPortrait();
         this.drawMiniMap();
+        this.renderTeamList();
+        this.renderSoldierSheet();
+        this.applyStoneTexture();
+    }
+
+    applyStoneTexture() {
+        if (this.stoneReady || typeof Sprites === 'undefined' || !Sprites.stoneDataURL) return;
+        const url = Sprites.stoneDataURL();
+        if (!url) return;
+        document.documentElement.style.setProperty('--stone', 'url(' + url + ')');
+        this.stoneReady = true;
+    }
+
+    faceToward(unit, x, y) {
+        const dx = x - unit.x, dy = y - unit.y;
+        if (dx !== 0 || dy !== 0) unit.facing = Math.atan2(dy, dx);
+    }
+
+    addOrderLine(kind, x0, y0, x1, y1, side) {
+        this.orderLines = this.orderLines.filter(l => !(l.side === side && l.kind === kind));
+        this.orderLines.push({ kind, x0, y0, x1, y1, side, life: 120 });
+    }
+
+    renderTeamList() {
+        const el = document.getElementById('teamList');
+        if (!el) return;
+        const list = this.units.filter(u => u.side === this.currentPlayer);
+        const selected = this.selectedUnit;
+        // Recria só quando muda o conjunto ou a selecção (evita 60 fps no DOM).
+        const sig = list.map(u => u.x + ',' + u.y + ':' + Math.floor(u.health) + ':' + u.state + ':' + Math.floor(u.morale)).join('|') + '#' + (selected ? selected.x + ',' + selected.y : '');
+        if (el.dataset.sig === sig) return;
+        el.dataset.sig = sig;
+        el.innerHTML = '';
+        list.forEach((u, idx) => {
+            const row = document.createElement('button');
+            row.type = 'button';
+            row.className = 'team-row' + (selected === u ? ' selected' : '');
+            const cv = document.createElement('canvas');
+            cv.width = 48; cv.height = 32;
+            cv.className = 'team-portrait';
+            if (typeof Sprites !== 'undefined') Sprites.drawTeamPortrait(cv.getContext('2d'), u, 48, 32);
+            const meta = document.createElement('span');
+            meta.className = 'team-meta';
+            const st = typeof Sprites !== 'undefined' ? Sprites.teamStatus(u) : { label: '', color: '#3cfc3c' };
+            meta.innerHTML = `<b>${Rules.TYPE_NAMES[u.type] || u.type}</b><em style="color:${st.color}">${st.label}</em>`;
+            row.appendChild(cv);
+            row.appendChild(meta);
+            row.addEventListener('click', () => {
+                this.selectedUnit = u;
+                this.updateUnitInfo(u);
+                const ts = this.tileSize * this.zoomLevel;
+                this.viewportX = Math.max(0, (u.x + 0.5) * ts - this.canvas.width / 2);
+                this.viewportY = Math.max(0, (u.y + 0.5) * ts - this.canvas.height / 2);
+                this.constrainViewport();
+            });
+            el.appendChild(row);
+        });
+        const selRow = el.querySelector('.team-row.selected');
+        if (selRow) selRow.scrollIntoView({ block: 'nearest' });
+    }
+
+    renderSoldierSheet() {
+        const el = document.getElementById('soldierSheet');
+        if (!el || typeof Sprites === 'undefined') return;
+        const unit = this.selectedUnit;
+        const rows = Sprites.soldierSheet(unit);
+        const sig = unit ? (unit.x + ',' + unit.y + ':' + Math.floor(unit.health) + ':' + Math.floor(unit.morale) + ':' + unit.state) : 'none';
+        if (el.dataset.sig === sig) return;
+        el.dataset.sig = sig;
+        if (!unit) {
+            el.innerHTML = '<p class="sheet-empty">Seleccione uma esquadra para ver o detalhe de cada homem.</p>';
+            return;
+        }
+        const ammo = Math.floor(unit.ammo);
+        el.innerHTML = rows.map(r => {
+            const hpCls = r.hp >= 70 ? 'ok' : r.hp >= 30 ? 'mid' : 'bad';
+            const moCls = r.morale >= 70 ? 'ok' : r.morale >= 30 ? 'mid' : 'bad';
+            return `<div class="sheet-row ${r.alive ? '' : 'casualty'}">
+                <span class="sn">${r.name}</span>
+                <span class="sr">${r.role}</span>
+                <span class="sw">${r.weapon}</span>
+                <span class="cell ${hpCls}">Vida</span>
+                <span class="cell ${moCls}">Moral</span>
+                <span class="cell ok">${r.stance}</span>
+                <span class="sa">${r.alive ? ammo + '%' : '—'}</span>
+            </div>`;
+        }).join('');
     }
 
     drawPortrait() {
@@ -540,6 +628,8 @@ class Game {
         const distance = Math.abs(x - unit.x) + Math.abs(y - unit.y);
         const sneaking = this.currentAction === 'sneak';
         const from = this.coord(unit.x, unit.y);
+        this.faceToward(unit, x, y);
+        this.addOrderLine('move', unit.x, unit.y, x, y, unit.side);
         unit.state = sneaking ? 'sneaking' : 'normal';
         unit.x = x;
         unit.y = y;
@@ -568,6 +658,8 @@ class Game {
             this.updateUnitInfo(unit);
             return;
         }
+        this.faceToward(unit, target.x, target.y);
+        this.addOrderLine('fire', unit.x, unit.y, target.x, target.y, unit.side);
         this.addEffect('muzzle', { x: unit.x, y: unit.y, life: 12 });
         this.addEffect('tracer', { x0: unit.x, y0: unit.y, x1: target.x, y1: target.y, side: unit.side, life: 22 });
         const attacker = `${Rules.SIDE_NAMES[unit.side]}: ${this.unitLabel(unit)}`;

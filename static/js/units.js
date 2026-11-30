@@ -17,6 +17,7 @@ class Unit {
         this.energy = 100;
         this.energyState = 'normal'; // normal, tired, exhausted
         this.state = 'normal'; // normal, sneaking, hidden, defending
+        this.facing = side === 'Allies' ? 0 : Math.PI; // só visual
 
         // Tamanho do grupo
         this.squadSize = this.calculateSquadSize();
