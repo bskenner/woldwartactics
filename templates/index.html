@@ -3,15 +3,15 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
-    <title>Frente Ocidental — Argonne 1917</title>
-    <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect width='16' height='16' fill='%23000080'/%3E%3Crect x='3' y='3' width='10' height='10' fill='%231a4a18'/%3E%3C/svg%3E">
+    <title>Salisbury 1945 — Ocean Front</title>
+    <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect width='16' height='16' fill='%23000080'/%3E%3Crect x='2' y='8' width='12' height='4' fill='%23c4b078'/%3E%3C/svg%3E">
     <link href="/static/css/style.css" rel="stylesheet">
 </head>
 <body>
     <div class="window">
         <div class="title-bar">
             <span class="title-icon" aria-hidden="true"></span>
-            <h1 class="title-text">Frente Ocidental — Argonne 1917</h1>
+            <h1 class="title-text">Kampfgruppe Berger — Salisbury Beach, 1945</h1>
             <div class="title-controls" aria-hidden="true">
                 <span class="tb-btn">_</span><span class="tb-btn">□</span><span class="tb-btn">×</span>
             </div>
@@ -20,7 +20,7 @@
             <span class="menu-item">Jogo</span>
             <span class="menu-item">Opções</span>
             <span class="menu-item">Ajuda</span>
-            <span class="menu-status"><strong id="phase">Fase: Posicionamento</strong> · <span id="currentPlayer">Jogador Atual: Aliados</span> · <span id="timeLeft">60</span>s</span>
+            <span class="menu-status"><strong id="phase">Fase: Briefing</strong> · <span id="currentPlayer">Jogador: Kampfgruppe Berger</span> · <span id="timeLeft">00:00</span></span>
         </div>
         <div class="workspace">
             <div class="map-frame">
@@ -29,91 +29,110 @@
             </div>
             <aside class="right-rail stone">
                 <div class="rail-zoom">
-                    <button class="win-btn icon-btn" type="button" onclick="game.handleZoom(1, 0, 0)" aria-label="Aumentar mapa" title="Aproximar">+</button>
-                    <button class="win-btn icon-btn" type="button" onclick="game.handleZoom(-1, 0, 0)" aria-label="Reduzir mapa" title="Afastar">−</button>
+                    <button class="win-btn icon-btn" type="button" onclick="game.handleZoom(1)" aria-label="Aproximar">+</button>
+                    <button class="win-btn icon-btn" type="button" onclick="game.handleZoom(-1)" aria-label="Afastar">−</button>
+                </div>
+                <div class="shell-box" title="Projéteis de canhão da Elsbeth">
+                    <div class="shell-label">Canhão Elsbeth</div>
+                    <div id="shellCount" class="shell-count">6</div>
+                    <div class="shell-sub">de 6 projéteis</div>
                 </div>
                 <div class="action-stack" id="actions">
-                    <button class="action-btn" type="button" onclick="game.setAction('move')" disabled>
-                        <span class="ico ico-move" aria-hidden="true"></span><b>Mover</b><small>deslocamento</small>
-                    </button>
-                    <button class="action-btn" type="button" onclick="game.setAction('sneak')" disabled>
-                        <span class="ico ico-sneak" aria-hidden="true"></span><b>Avançar</b><small>cauteloso</small>
-                    </button>
-                    <button class="action-btn" type="button" onclick="game.setAction('defend')" disabled>
-                        <span class="ico ico-defend" aria-hidden="true"></span><b>Defender</b><small>reduz dano</small>
-                    </button>
-                    <button class="action-btn" type="button" onclick="game.setAction('hide')" disabled>
-                        <span class="ico ico-hide" aria-hidden="true"></span><b>Ocultar</b><small>cobertura</small>
-                    </button>
-                    <button class="action-btn action-fire" type="button" onclick="game.setAction('shoot')" disabled>
-                        <span class="ico ico-fire" aria-hidden="true"></span><b>Disparar</b><small>selecione alvo</small>
-                    </button>
+                    <button class="action-btn selected-action" type="button" onclick="game.setAction('move')"><span class="ico ico-move"></span><b>Mover</b><small>passo de combate</small></button>
+                    <button class="action-btn" type="button" onclick="game.setAction('run')"><span class="ico ico-sneak"></span><b>Correr</b><small>acumula fadiga</small></button>
+                    <button class="action-btn" type="button" onclick="game.setAction('defend')"><span class="ico ico-defend"></span><b>Defender</b><small>reduz dano</small></button>
+                    <button class="action-btn" type="button" onclick="game.setAction('hide')"><span class="ico ico-hide"></span><b>Ocultar</b><small>emboscar</small></button>
+                    <button class="action-btn action-fire" type="button" onclick="game.setAction('shoot')"><span class="ico ico-fire"></span><b>Disparar</b><small>canhão ou fuzis</small></button>
+                    <button class="action-btn" type="button" onclick="game.setAction('retreat')"><b>Recuar</b><small>romper contacto</small></button>
                 </div>
-                <button class="win-btn end-turn" type="button" id="endTurn" onclick="game.endTurn()">Concluir posicionamento</button>
-                <button class="win-btn pause-control" type="button" id="pauseBtn" onclick="game.togglePause()">Pausar operação</button>
-                <div class="force-box">
-                    <div class="force-label">Moral da força</div>
-                    <div class="force-row"><span class="swatch allies"></span> Aliados <b id="alliesCount">100</b></div>
-                    <div class="force-bar"><i id="alliesForceBar"></i></div>
-                    <em class="force-sub" id="alliesLosses">0 baixas</em>
-                    <div class="force-row"><span class="swatch germany"></span> Alemanha <b id="germanyCount">100</b></div>
-                    <div class="force-bar germany"><i id="germanyForceBar"></i></div>
-                    <em class="force-sub" id="germanyLosses">0 baixas</em>
-                    <div class="force-label">Vez</div>
-                    <div class="turn-badge" id="turnBadge">ALIADOS</div>
-                </div>
+                <button class="win-btn pause-control" type="button" id="pauseBtn">Pausar (espaço)</button>
+                <button class="win-btn end-turn" type="button" id="endTurn">Encerrar missão</button>
             </aside>
         </div>
         <div class="status-dock">
             <div class="unit-list bevel-in stone">
-                <div class="dock-caption">Esquadras</div>
+                <div class="dock-caption">Kampfgruppe</div>
                 <div id="teamList" class="team-list"></div>
-                <div class="roster-totals" aria-hidden="true">
-                    Infantaria <b id="roster-soldier">50</b> · MG <b id="roster-machinegun">30</b> · Art. <b id="roster-artillery">20</b>
-                </div>
             </div>
             <div class="unit-detail bevel-in stone">
-                <div class="dock-caption">Unidade selecionada <span id="unitId">—</span></div>
+                <div class="dock-caption">Unidade seleccionada <span id="unitId">—</span></div>
                 <div class="detail-body">
-                    <canvas id="unitPortrait" width="64" height="48" aria-label="Retrato da esquadra"></canvas>
-                    <pre id="unitInfo">Nenhuma unidade selecionada
-
-Clique numa unidade sua para
-reposicioná-la.</pre>
+                    <canvas id="unitPortrait" width="64" height="48" aria-label="Retrato"></canvas>
+                    <pre id="unitInfo">À espera da ordem de avançar.</pre>
                 </div>
                 <div id="soldierSheet" class="soldier-sheet"></div>
             </div>
             <div class="messages bevel-in stone">
                 <div class="msg-legend" aria-hidden="true"><i class="lg red"></i><i class="lg orange"></i><i class="lg yellow"></i><i class="lg green"></i><i class="lg white"></i></div>
                 <div id="battleLog" class="battle-log" aria-live="polite"></div>
-                <p id="fieldNotes">Posicionamento: clique numa unidade sua e depois numa posição livre da zona destacada (tracejado amarelo, metade esquerda) para movê-la.</p>
+                <p id="fieldNotes">Tempo real. Espaço pausa. Seleccione uma esquadra, uma ordem, e o destino ou o alvo.</p>
             </div>
             <div class="minimap-wrap bevel-in stone">
-                <div class="dock-caption">Setor Argonne</div>
-                <canvas id="miniMap" width="160" height="120" aria-label="Minimapa do teatro de operações"></canvas>
+                <div class="dock-caption">Salisbury — Ocean Front</div>
+                <canvas id="miniMap" width="160" height="120" aria-label="Minimapa"></canvas>
             </div>
         </div>
     </div>
-    <div id="endOverlay" class="end-overlay" role="dialog" aria-modal="true" aria-labelledby="endTitle" hidden>
-        <div class="end-card">
+
+    <div id="briefingOverlay" class="end-overlay" role="dialog" aria-modal="true" aria-labelledby="briefingTitle">
+        <div class="end-card briefing-card">
             <div class="title-bar">
-                <span class="title-icon" aria-hidden="true"></span>
-                <span class="title-text">Operação encerrada</span>
+                <span class="title-icon"></span>
+                <span class="title-text">Ordem de operações — 14 de Agosto de 1945</span>
             </div>
             <div class="end-body">
-                <h2 id="endTitle">—</h2>
-                <p id="endReason" class="end-reason"></p>
-                <div id="endStats" class="end-stats"></div>
+                <h2 id="briefingTitle">Missão 1 — Ocean Front</h2>
+                <div class="briefing-text">
+                    <p>Ao Leutnant <strong>Friedrich Berger</strong>, Kampfgruppe Berger.</p>
+                    <p>A guerra não acabou. Desembarcámos na barreira de <strong>Salisbury Beach</strong>, Massachusetts. À vossa frente: a areia, as dunas, o passeio de madeira da Ocean Front e o primeiro quarteirão da Broadway — cottages, o <em>Kelly's Lunch</em>, a farmácia, o salão <em>Frolics Hall</em>. Plum Island fica a sul, do outro lado da foz do Merrimack; hoje não vamos até lá.</p>
+                    <p>Leva a <strong>Panzer IV «Elsbeth»</strong> com <strong>seis</strong> projéteis de canhão. Seis. Cada um conta. O segundo carro, a «Grete» do Feldwebel Hahn, ainda não deu notícias. Reinhardt (3. PzGren), Voigt (7. Grenadier, MG) e Krüger (2. Pionier) avançam consigo. Stein está em trânsito.</p>
+                    <p>A defesa é local: State Guard inexperiente, com pelo menos um veterano em recuperação. Tomem o <em>Kelly's</em> e o <em>Frolics</em>, ou rompam a linha. Não desperdicem o canhão.</p>
+                    <p class="brief-sign">— Posto de praia, 0410 hrs.</p>
+                </div>
                 <div class="end-actions">
-                    <button class="win-btn default" type="button" onclick="location.reload()">Nova operação</button>
+                    <button class="win-btn default" type="button" id="startMission">Iniciar missão</button>
                 </div>
             </div>
         </div>
     </div>
-    <script src="/static/js/rules.js"></script>
+
+    <div id="debriefOverlay" class="end-overlay" role="dialog" aria-modal="true" hidden>
+        <div class="end-card briefing-card">
+            <div class="title-bar">
+                <span class="title-icon"></span>
+                <span class="title-text">Relatório de acção</span>
+            </div>
+            <div class="end-body">
+                <h2 id="debriefTitle">Depois da Ocean Front</h2>
+                <p id="debriefReason" class="end-reason"></p>
+                <pre id="debriefStats" class="end-stats"></pre>
+                <div class="end-actions">
+                    <button class="win-btn default" type="button" id="openMission2">Abrir briefing da missão 2</button>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <div id="mission2Overlay" class="end-overlay" role="dialog" aria-modal="true" hidden>
+        <div class="end-card briefing-card">
+            <div class="title-bar">
+                <span class="title-icon"></span>
+                <span class="title-text">Briefing — Missão 2</span>
+            </div>
+            <div class="end-body">
+                <h2>As dunas</h2>
+                <pre id="mission2Body" class="end-stats"></pre>
+                <p class="end-reason">Esta marcha ainda não está jogável. O estado da campanha ficou gravado no navegador.</p>
+                <div class="end-actions">
+                    <button class="win-btn" type="button" onclick="location.reload()">Voltar ao início</button>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <script src="/static/js/campaign.js"></script>
     <script src="/static/js/sprites.js"></script>
-    <script src="/static/js/map.js"></script>
-    <script src="/static/js/units.js"></script>
-    <script src="/static/js/game.js"></script>
+    <script src="/static/js/salisbury-map.js"></script>
+    <script src="/static/js/game-rt.js"></script>
 </body>
 </html>

@@ -426,3 +426,29 @@ button, .win-btn { font: 11px Tahoma, "MS Sans Serif", sans-serif; color: #000; 
     .status-dock { grid-template-columns: 1fr; }
     .menu-status { display: none; }
 }
+
+
+/* ---- Salisbury 1945: briefing e canhão ---- */
+.shell-box {
+    text-align: center;
+    padding: 4px 2px 6px;
+    border: 2px solid;
+    border-color: var(--shadow) var(--hilite) var(--hilite) var(--shadow);
+    background: #1a1008;
+    color: #e8d8a8;
+    margin: 2px 0;
+}
+.shell-label { font-size: 9px; letter-spacing: 0.04em; }
+.shell-count {
+    font: bold 22px "Courier New", monospace;
+    color: #e8c040;
+    line-height: 1.1;
+}
+.shell-count.empty { color: #e04030; font-size: 11px; letter-spacing: 0; padding: 4px 0; }
+.shell-sub { font-size: 8px; color: #b0a080; }
+.team-row.away { opacity: 0.5; }
+.briefing-card { width: min(560px, 94vw); max-height: 90vh; overflow: auto; }
+.briefing-text { font-size: 12px; line-height: 1.55; color: #000; }
+.briefing-text p { margin: 0 0 10px; }
+.brief-sign { text-align: right; font-style: italic; color: #333; }
+#debriefStats, #mission2Body { white-space: pre-wrap; text-align: left; max-height: 240px; overflow: auto; }
