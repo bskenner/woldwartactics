@@ -81,6 +81,18 @@ const SalisburyMap = (() => {
             for (let x = 25; x <= 28; x++) t[12][x] = 'sand';
             t[11][26] = 'sand'; t[13][26] = 'sand';
 
+            // Bosquetes nos fundos dos quarteirões (bloqueiam a visão, o tanque não entra).
+            const groves = [[0, 0, 6, 6], [9, 0, 16, 3], [0, 18, 3, 23], [13, 19, 17, 23], [0, 8, 2, 9], [18, 22, 21, 23], [18, 0, 21, 1], [13, 15, 16, 17]];
+            groves.forEach(([x0, y0, x1, y1]) => {
+                for (let yy = y0; yy <= y1; yy++) for (let xx = x0; xx <= x1; xx++) {
+                    if (t[yy][xx] !== 'lot') continue;
+                    const cx = (x0 + x1) / 2, cy = (y0 + y1) / 2;
+                    const rx = (x1 - x0) / 2 + 0.6, ry = (y1 - y0) / 2 + 0.6;
+                    const dd = ((xx - cx) / rx) ** 2 + ((yy - cy) / ry) ** 2;
+                    if (dd < 0.75 + (hash(xx, yy, 5) - 0.5) * 0.6) t[yy][xx] = 'trees';
+                }
+            });
+
             return t;
         }
 
@@ -130,6 +142,7 @@ const SalisburyMap = (() => {
             if (x < 0 || y < 0 || x >= this.width || y >= this.height) return false;
             const t = this.terrain[y][x];
             if (t === 'water') return false;
+            if (unit && unit.type === 'tank' && t === 'trees') return false;
             if (unit && unit.type === 'tank' && (t === 'cottage' || t === 'shop' || t === 'brick' || t === 'interior' || t === 'dune')) {
                 // dunas: o tanque só passa no corredor de areia
                 if (t === 'dune') return false;
@@ -144,7 +157,11 @@ const SalisburyMap = (() => {
             c.width = W; c.height = H;
             const ctx = c.getContext('2d');
             if (typeof Sprites !== 'undefined') Sprites.crisp(ctx);
-            this.paintAll(ctx, false);
+            if (typeof CC1Art !== 'undefined') {
+                const art = CC1Art.paintTerrain(this);
+                if (art) ctx.drawImage(art, 0, 0);
+                this.paintSigns(ctx);
+            } else this.paintAll(ctx, false);
             return c;
         }
 
@@ -154,7 +171,12 @@ const SalisburyMap = (() => {
             c.width = W; c.height = H;
             const ctx = c.getContext('2d');
             if (typeof Sprites !== 'undefined') Sprites.crisp(ctx);
-            this.paintAll(ctx, true);
+            // só os edifícios: o resto da camada nunca é mostrado
+            const ts2 = this.tileSize;
+            for (let y = 0; y < this.height; y++) for (let x = 0; x < this.width; x++) {
+                const typ = this.terrain[y][x];
+                if (typ === 'shop' || typ === 'cottage' || typ === 'brick') this.paintInterior(ctx, x * ts2, y * ts2, ts2, typ, x, y);
+            }
             return c;
         }
 
@@ -178,12 +200,12 @@ const SalisburyMap = (() => {
                 const py = southFacesRoad ? southY * ts + ts - 15 : y * ts + 3;
                 const px = x * ts;
                 const w = bw * ts;
-                ctx.fillStyle = '#1a1208';
-                ctx.fillRect(px + 1, py - 1, w - 2, 14);
+                ctx.fillStyle = '#0e0a06';
+                ctx.fillRect(px + 10, py, w - 20, 11);
                 ctx.fillStyle = sign.color;
-                ctx.fillRect(px + 2, py, w - 4, 12);
-                ctx.fillStyle = '#f0e0b0';
-                ctx.font = 'bold 9px Tahoma, sans-serif';
+                ctx.fillRect(px + 11, py + 1, w - 22, 9);
+                ctx.fillStyle = '#e8d8a8';
+                ctx.font = 'bold 7px Tahoma, sans-serif';
                 ctx.textBaseline = 'middle';
                 ctx.textAlign = 'center';
                 ctx.fillText(sign.label, px + w / 2, py + 6);
@@ -343,9 +365,10 @@ const SalisburyMap = (() => {
                     });
                 });
             }
-            // objectivos
+            // objetivos
             this.objectives.forEach(o => {
                 const ts = this.tileSize;
+                if (typeof CC1Art !== 'undefined') { CC1Art.drawObjective(ctx, o, ts); return; }
                 ctx.strokeStyle = o.owner === 'Germany' ? '#8a4a40' : o.owner === 'Allies' ? '#6a8aa0' : '#d4b44a';
                 ctx.lineWidth = 1;
                 ctx.strokeRect(o.x * ts + 2, o.y * ts + 2, ts - 4, ts - 4);
