@@ -5,6 +5,8 @@ class GameMap {
         this.tileSize = tileSize;
         this.terrain = this.generateTerrain();
         this.flags = this.placeFlagPoints();
+        this.decor = (typeof Sprites !== 'undefined' && Sprites.planDecor) ? Sprites.planDecor(this) : { hedges: [], walls: [], wires: [], stumps: [] };
+        this.layer = (typeof Sprites !== 'undefined' && Sprites.prerender) ? Sprites.prerender(this) : null;
     }
 
     generateTerrain() {
@@ -63,22 +65,11 @@ class GameMap {
 
     draw(ctx) {
         if (typeof Sprites !== 'undefined') Sprites.crisp(ctx);
-        for (let y = 0; y < this.height; y++) {
-            for (let x = 0; x < this.width; x++) {
-                const terrain = this.terrain[y][x];
-                const neighbors = terrain === 'house' ? {
-                    left: x > 0 && this.terrain[y][x - 1] === 'house',
-                    right: x < this.width - 1 && this.terrain[y][x + 1] === 'house',
-                    top: y > 0 && this.terrain[y - 1][x] === 'house',
-                    bottom: y < this.height - 1 && this.terrain[y + 1][x] === 'house'
-                } : null;
-                if (typeof Sprites !== 'undefined') {
-                    Sprites.drawTile(ctx, terrain, x * this.tileSize, y * this.tileSize, this.tileSize, x, y, neighbors);
-                } else {
-                    ctx.fillStyle = '#3d7a21';
-                    ctx.fillRect(x * this.tileSize, y * this.tileSize, this.tileSize, this.tileSize);
-                }
-            }
+        if (this.layer) {
+            ctx.drawImage(this.layer, 0, 0);
+        } else {
+            ctx.fillStyle = '#1a4a18';
+            ctx.fillRect(0, 0, this.width * this.tileSize, this.height * this.tileSize);
         }
         this.flags.forEach(flag => {
             if (typeof Sprites !== 'undefined') Sprites.drawFlag(ctx, flag, this.tileSize);
