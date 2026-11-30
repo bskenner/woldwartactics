@@ -111,3 +111,18 @@ Ajustar depois de jogar: se 6 granadas forem demasiado decisivas contra infantar
 - Missão 1 jogável em tempo real, com briefing e debrief, persistência, IA simples (segurar, disparar a visíveis, recuar/render-se se a moral cair).
 - Missão 2 como *stub* de campanha (lê o estado e mostra a linha de reposição).
 - Missões 3–7 e o Sherman ficam descritas, não jogáveis.
+
+## Atualização — escolha de lado, batalhas de 15 minutos e visual mais próximo do CC1
+
+**Escolha de lado.** Como no Close Combat, antes da campanha o jogador escolhe:
+
+- **Kampfgruppe Berger (Alemanha)** — ataque; Panzer IV «Elsbeth» com 6 projéteis.
+- **Defesa de Salisbury (EUA)** — Guarda Estadual de Massachusetts com veteranos em recuperação (Riley, Pavone, Miller; Chase chega depois). O único Sherman (M4A3, Sgt. Raymond Doucette, depósito de Newburyport) só entra na **missão 6**, com 6 granadas.
+
+O outro lado fica com a IA. Os dois lados vivem a mesma história, com os mesmos chefes nomeados. Cada lado tem o seu briefing de época, o seu debrief e a sua campanha gravada em chave própria do `localStorage` (`wwt-salisbury-campaign-de` / `wwt-salisbury-campaign-us`).
+
+**Relógio.** Cada batalha dura `Campaign.BATTLE_SECONDS` (15 × 60 s), em tempo real 1:1. O relógio regressivo fica no topo da barra direita e na barra de menus; pausa com Espaço (fica amarelo), e no último minuto fica vermelho e pisca. Ao chegar a 00:00 a batalha termina: os alemães vencem se controlarem todos os objetivos; nenhum = vitória americana; dividido = empate.
+
+**Ritmo.** Para caber em 15 minutos, a infantaria anda ~0,42 casa/s e o tanque ~0,6. A IA alemã ataca em lanços (avança 3–4 casas, para 16–32 s, responde ao fogo) e poupa o canhão (só depois de 30 s, a até 6 casas, uma granada a cada 40 s). Os grupos do jogador respondem ao fogo sozinhos; o canhão do tanque nunca dispara sem ordem.
+
+**Visual.** Terreno pintado pixel a pixel (`static/js/cc1-art.js`): grama pontilhada de verdes e marrons, bosquetes de copas redondas com sombra, sebes, muros de pedra, cercas e trincheiras finas, crateras com raios de terra, telhados de tábuas alaranjadas com vigas, arame farpado e uma barcaça de desembarque encalhada. Soldados de poucos pixels (verde-oliva americano, cinza-campo alemão). Barra de comandos estreita à direita com ícones quadrados e moral das forças; painel inferior em quatro partes (lista de grupos com estado colorido, soldados com arma e munição AP, mensagens, minimapa).
