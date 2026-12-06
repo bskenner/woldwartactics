@@ -52,7 +52,7 @@ const Campaign = (() => {
           arrivesMission: SHERMAN_MISSION }
     ];
 
-    // Soldados de cada esquadra (nome, função, arma, munição AP de base).
+    // Soldados de cada grupo (nome, função, arma, munição AP de base).
     const WEAPON_AMMO = {
         'Kar98k': 45, 'MP 40': 192, 'StG 44': 180, 'MG 42': 300, 'Panzerfaust': 1, 'Carga': 3,
         'M1917 Enfield': 50, 'Garand': 64, 'Carabina M1': 75, 'BAR': 200, 'Thompson': 150, 'Springfield': 50,
@@ -110,7 +110,8 @@ const Campaign = (() => {
             order: 'defend',
             dest: null,
             cooldown: 0,
-            inside: false
+            inside: false,
+            smoke: spec.type === 'pioneer' ? 1 : (spec.smoke || 0)
         };
     }
 
@@ -276,6 +277,12 @@ const Campaign = (() => {
     // Linha de visão em Bresenham. Quem está dentro de um edifício (ou no alto de uma duna)
     // enxerga pelas janelas/crista: os tiles do próprio bloco no início não bloqueiam.
     // Um alvo dentro de um edifício é visto através de até 2 tiles da parede dele.
+    function cellHasSmoke(map, x, y) {
+        const list = map && map.smokes;
+        if (!list || !list.length) return false;
+        return list.some(s => s.x === x && s.y === y && (s.until == null || s.until > (map.smokeNow || 0)));
+    }
+
     function hasLos(map, x0, y0, x1, y1) {
         if (!inBounds(map, x0, y0) || !inBounds(map, x1, y1)) return false;
         const isBld = t => t === 'shop' || t === 'cottage' || t === 'brick' || t === 'interior';
@@ -289,14 +296,17 @@ const Campaign = (() => {
             if (e2 > -dy) { err -= dy; x += sx; }
             if (e2 < dx) { err += dx; y += sy; }
             if (x === x1 && y === y1) break;
-            path.push(terrainAt(map, x, y));
+            path.push({ t: terrainAt(map, x, y), x, y });
         }
         const startT = terrainAt(map, x0, y0);
         const endT = terrainAt(map, x1, y1);
         let i = 0, j = path.length;
-        if (isBld(startT) || startT === 'dune') while (i < j && path[i] === startT) i++;
-        if (isBld(endT)) { let k = 0; while (j > i && path[j - 1] === endT && k < 2) { j--; k++; } }
-        for (let q = i; q < j; q++) if (blocksLos(path[q])) return false;
+        if (isBld(startT) || startT === 'dune') while (i < j && path[i].t === startT) i++;
+        if (isBld(endT)) { let k = 0; while (j > i && path[j - 1].t === endT && k < 2) { j--; k++; } }
+        for (let q = i; q < j; q++) {
+            if (blocksLos(path[q].t)) return false;
+            if (cellHasSmoke(map, path[q].x, path[q].y)) return false;
+        }
         return true;
     }
 
@@ -311,7 +321,7 @@ const Campaign = (() => {
         if (!shooter || !target || !shooter.alive || !target.alive) return { ok: false, reason: 'Alvo inválido.' };
         if (shooter.surrendered || target.surrendered) return { ok: false, reason: 'Fora de combate.' };
         const look = moraleState(shooter);
-        if (look === 'panic' || look === 'surrendered') return { ok: false, reason: 'A esquadra não obedece.' };
+        if (look === 'panic' || look === 'surrendered') return { ok: false, reason: 'O grupo não obedece.' };
         const dist = manhattan(shooter, target);
         if (dist > rangeOf(shooter)) return { ok: false, reason: 'Fora de alcance.' };
         if (map && !hasLos(map, shooter.x, shooter.y, target.x, target.y)) {
@@ -330,9 +340,10 @@ const Campaign = (() => {
     function shotDamage(shooter, target, los) {
         if (shooter.type === 'tank') {
             const cover = target.inside || target.order === 'hide' || target.order === 'defend' ? 0.55 : 1;
-            return 18 * cover * (0.85 + shooter.exp * 0.3);
+            // Granada de 75 mm: perigosa em campo aberto, mas 6 projéteis não resolvem a batalha sozinhos.
+            return 12 * cover * (0.85 + shooter.exp * 0.3);
         }
-        let dmg = shooter.type === 'mg' ? 18 : 14;
+        let dmg = shooter.type === 'mg' ? 14 : 11;
         dmg *= 0.7 + shooter.exp * 0.5;
         const look = moraleState(shooter);
         if (look === 'shaken') dmg *= 0.75;
@@ -467,6 +478,58 @@ const Campaign = (() => {
         return { ap: Math.min(100, Math.round(ap * 100 / 30)), at: Math.min(100, Math.round(at)) };
     }
 
+    const ORDER_LABELS = {
+        move: 'Mover', run: 'Correr', hide: 'Emboscar', defend: 'Defender',
+        shoot: 'Disparar', smoke: 'Fumaça', retreat: 'Recuar', cancel: 'Cancelar ordem'
+    };
+    const ORDER_VOICE = {
+        move: 'Entendido, movendo!',
+        run: 'Entendido, correndo!',
+        hide: 'Entendido, emboscada armada!',
+        defend: 'Entendido, cobrindo!',
+        shoot: 'Escolha o alvo.',
+        smoke: 'Entendido, fumaça!',
+        retreat: 'Entendido, recuando!',
+        cancel: 'Ordem cancelada.'
+    };
+
+    function hasSmoke(unit) {
+        return !!(unit && unit.alive && !unit.surrendered && (unit.smoke || 0) > 0);
+    }
+
+    // Por que uma ordem está disponível ou cinza, para o menu e os atalhos.
+    function orderAvailability(unit, map, action) {
+        if (!unit) return { ok: false, reason: 'Selecione um dos seus grupos.' };
+        if (!unit.present) return { ok: false, reason: 'Esse grupo ainda não está em campo.' };
+        if (!unit.alive) return { ok: false, reason: 'O grupo foi eliminado.' };
+        if (unit.surrendered) return { ok: false, reason: 'O grupo se rendeu e está fora de combate.' };
+        const look = moraleState(unit);
+        if (action === 'cancel') {
+            if (unit.dest || (unit.order && unit.order !== 'defend')) return { ok: true };
+            return { ok: false, reason: 'Nenhuma ordem para cancelar.' };
+        }
+        if (look === 'panic') return { ok: false, reason: 'O grupo não obedece.' };
+        if (action === 'smoke') {
+            if (!hasSmoke(unit)) return { ok: false, reason: 'Sem granada de fumaça.' };
+            return { ok: true };
+        }
+        if (action === 'shoot') {
+            if (unit.type === 'tank' && (unit.shells <= 0 || unit.gunEmpty)) return { ok: false, reason: 'Canhão vazio.', empty: true };
+            if (unit.type !== 'tank' && (unit.ammo || 0) <= 0) return { ok: false, reason: 'Sem munição.' };
+            return { ok: true };
+        }
+        if (action === 'hide') {
+            const t = map ? terrainAt(map, unit.x, unit.y) : null;
+            if (!['shop', 'cottage', 'brick', 'dune', 'interior', 'trees'].includes(t)) {
+                return { ok: false, reason: 'Sem cobertura para emboscar (edifício, duna ou mata).' };
+            }
+        }
+        if (look === 'pinned' && action !== 'retreat' && action !== 'defend' && action !== 'hide') {
+            return { ok: false, reason: 'O grupo está imobilizado.' };
+        }
+        return { ok: true };
+    }
+
     function forceMorale(state, side) {
         const units = (state.units || []).filter(u => u.side === side && u.present);
         if (!units.length) return 0;
@@ -531,9 +594,10 @@ const Campaign = (() => {
         GERMAN_ROSTER, AMERICAN_ROSTER, CREWS,
         initialState, makeUnit, tankOf, unitById, sideOf, enemyOf, storageKey, shermanAvailable,
         timeLeft, formatClock, resolveTimeout, outcomeFor, crewOf, teamStatus, forceMorale, firepower,
+        ORDER_LABELS, ORDER_VOICE, hasSmoke, orderAvailability,
         fireCannon, syncTankShells,
         moraleState, moraleLabel, applyFatigue, applySuppression, decaySuppression,
-        applyHit, checkSurrender, manhattan, inBounds, terrainAt, blocksLos, hasLos,
+        applyHit, checkSurrender, manhattan, inBounds, terrainAt, blocksLos, hasLos, cellHasSmoke,
         rangeOf, canShoot, shotDamage, moveSpeed,
         serialize, deserialize, persistNote, afterMission
     };
