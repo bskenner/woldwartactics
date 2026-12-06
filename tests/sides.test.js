@@ -149,7 +149,7 @@ test('briefings dos dois lados: época, chefes nomeados, 15 minutos', () => {
 
 test('interface em português do Brasil: nenhuma grafia europeia nos textos', () => {
     const root = path.join(__dirname, '..');
-    const files = ['templates/index.html', 'static/js/game-rt.js', 'static/js/briefings.js', 'static/js/cc1-art.js'];
+    const files = ['templates/index.html', 'static/js/game-rt.js', 'static/js/briefings.js', 'static/js/cc1-art.js', 'static/js/campaign.js'];
     const forms = Briefings.PT_PT_FORMS;
     files.forEach(f => {
         let txt = fs.readFileSync(path.join(root, f), 'utf8');

@@ -32,6 +32,12 @@ class SalisburyGame {
         this.visible = new Set();
         this.hover = null;
         this._visAcc = 0;
+        this.keys = new Set();
+        this.pointerOnCanvas = false;
+        this.pointerPx = null;
+        this.smokes = [];
+        this.lastClickAt = 0;
+        this._ignoreNextClick = false;
         this.updateCanvasSize();
         this.setupEvents();
         this.centerOn(24, 12);
@@ -78,6 +84,12 @@ class SalisburyGame {
         this.elapsed = 0;
         this.gameOver = false;
         this.logEntries = [];
+        this.smokes = [];
+        this.effects = [];
+        this.orderLines = [];
+        this.visible = new Set();
+        this._visInit = false;
+        this.closeActionMenu();
         const ov = document.getElementById('sideOverlay');
         if (ov) ov.hidden = true;
         document.getElementById('windowTitle').textContent = `${this.sideLabel()} — Salisbury Beach, 1945`;
@@ -145,12 +157,14 @@ class SalisburyGame {
     loop(ts) {
         const dt = this.lastTs ? Math.min(0.05, (ts - this.lastTs) / 1000) : 0.016;
         this.lastTs = ts;
+        this.scrollCamera(dt);
         if (this.phase === 'battle' && !this.paused && !this.gameOver) this.update(dt);
         this.draw();
         requestAnimationFrame(this.loop);
     }
 
     update(dt) {
+        if (this.paused || this.gameOver || this.phase !== 'battle') return;
         this.elapsed += dt;
         if (this.elapsed >= Campaign.BATTLE_SECONDS) {
             this.elapsed = Campaign.BATTLE_SECONDS;
@@ -173,6 +187,8 @@ class SalisburyGame {
             }
             u._ms = ms;
         });
+        this.smokes = this.smokes.filter(c => c.until > this.elapsed);
+        if (this.map) { this.map.smokes = this.smokes; this.map.smokeNow = this.elapsed; }
         this._visAcc += dt;
         if (this._visAcc >= 0.25) { this._visAcc = 0; this.computeVisibility(); }
         this.tickAi(dt);
@@ -235,6 +251,10 @@ class SalisburyGame {
         }
         const occ = this.unitAt(ix, iy);
         if (occ && occ !== u && occ.alive && !occ.surrendered) {
+            if (u.dest && this.elapsed - (u._blockMsg || -99) > 6) {
+                u._blockMsg = this.elapsed;
+                this.log(this.teamName(u), 'Caminho bloqueado — outro grupo está na frente.', 'orange');
+            }
             u.dest = null;
             return;
         }
@@ -314,14 +334,54 @@ class SalisburyGame {
     defenderAi(u, enemy) {
         if (enemy && Campaign.canShoot(this.map, u, enemy).ok && u.cooldown <= 0) {
             this.resolveShot(u, enemy);
+            if (!u.dest) u.order = 'defend';
             return;
         }
-        if (!enemy || Campaign.manhattan(u, enemy) > Campaign.rangeOf(u) + 2) {
+        const range = Campaign.rangeOf(u);
+        const close = enemy && Campaign.manhattan(u, enemy) <= range + 3;
+        // procura um teto ou uma mata vizinha quando o inimigo se aproxima
+        if (close && !u.dest && !u.inside) {
+            const cover = this.nearestCover(u, 4);
+            if (cover && (cover.x !== u.x || cover.y !== u.y)) {
+                u.order = 'move';
+                u.dest = cover;
+                return;
+            }
+        }
+        if (!enemy || !close) {
             if (u.x !== u.home.x || u.y !== u.home.y) {
                 u.order = 'move';
                 u.dest = { x: u.home.x, y: u.home.y };
             } else u.order = 'defend';
+        } else if (!u.dest) u.order = 'defend';
+    }
+
+    nearestCover(u, radius) {
+        let best = null, bestD = 99;
+        const r = radius || 4;
+        for (let dy = -r; dy <= r; dy++) for (let dx = -r; dx <= r; dx++) {
+            const x = u.x + dx, y = u.y + dy;
+            if (!this.map.passable(u, x, y) || this.unitAt(x, y)) continue;
+            const t = Campaign.terrainAt(this.map, x, y);
+            if (!['shop', 'cottage', 'brick', 'interior', 'trees', 'dune'].includes(t)) continue;
+            const d = Math.abs(dx) + Math.abs(dy);
+            if (d < bestD) { bestD = d; best = { x, y }; }
         }
+        return best;
+    }
+
+    // procura um tile transitável e livre perto de (x, y), para a IA não parar no primeiro obstáculo
+    findOpenTile(u, x, y, radius) {
+        const r = radius || 3;
+        const opts = [];
+        for (let dy = -r; dy <= r; dy++) for (let dx = -r; dx <= r; dx++) {
+            const tx = x + dx, ty = y + dy;
+            if (!this.map.passable(u, tx, ty)) continue;
+            if (this.unitAt(tx, ty) && !(tx === u.x && ty === u.y)) continue;
+            opts.push({ x: tx, y: ty, d: Math.abs(dx) + Math.abs(dy) });
+        }
+        opts.sort((a, b) => a.d - b.d);
+        return opts.length ? { x: opts[0].x, y: opts[0].y } : null;
     }
 
     // Ataque em lanços: avança alguns metros, para, observa e atira; nunca corre direto ao objetivo.
@@ -359,7 +419,7 @@ class SalisburyGame {
         let target = null;
         // depois de 4 minutos, ou se os grupos de assalto caírem, o MG e o tanque também avançam
         const assault = this.state.units.filter(o => o.side === 'Germany' && o.present && o.alive && !o.surrendered && (o.id === 'reinhardt' || o.id === 'kruger'));
-        const late = this.elapsed > 240 || assault.length === 0;
+        const late = this.elapsed > 480;
         if (u.type === 'tank') target = late ? { x: 12, y: 12 } : { x: 21, y: 12 };
         else if (u.id === 'voigt' && !late) target = { x: 23, y: 10 };
         else {
@@ -376,7 +436,11 @@ class SalisburyGame {
             const ny = Math.round(u.y + (target.y - u.y) * (Math.abs(u.x - nx) / Math.abs(span)));
             if (this.map.passable(u, nx, ny) && !this.unitAt(nx, ny)) next = { x: nx, y: ny };
         }
-        if (!this.map.passable(u, next.x, next.y)) return;
+        if (!this.map.passable(u, next.x, next.y) || this.unitAt(next.x, next.y)) {
+            const alt = this.findOpenTile(u, next.x, next.y, 3) || this.findOpenTile(u, u.x + Math.sign((next.x || u.x) - u.x), u.y, 2);
+            if (!alt) return;
+            next = alt;
+        }
         u.order = 'move';
         u.dest = { x: next.x, y: next.y };
         u._bounding = true;
@@ -424,7 +488,7 @@ class SalisburyGame {
         this.addEffect('muzzle', { x: shooter.x, y: shooter.y, life: 18 });
         this.addEffect('tracer', { x0: shooter.x, y0: shooter.y, x1: target.x, y1: target.y, side: shooter.side, life: 36 });
         shooter.facing = Math.atan2(target.y - shooter.y, target.x - shooter.x);
-        shooter.cooldown = shooter.type === 'tank' ? 2.2 : 3.5;
+        shooter.cooldown = shooter.type === 'tank' ? 2.6 : 4.2;
         if (shooter.type === 'tank') {
             // granada: cratera nova no terreno e fumaça
             const ts = this.tileSize;
@@ -577,38 +641,139 @@ class SalisburyGame {
     }
 
     // ---- ordens ------------------------------------------------------------
-    setAction(action) {
-        this.currentAction = action;
+    confirmOrder(u, action, extra) {
+        const line = Campaign.ORDER_VOICE[action] || 'Entendido!';
+        this.log(this.teamName(u), line + (extra ? ' ' + extra : ''), action === 'retreat' ? 'yellow' : 'green');
+        this.notify(line);
+    }
+
+    canCommand(u) {
+        if (!u || !this.mine(u) || !u.present) return { ok: false, reason: 'Selecione um dos seus grupos.' };
+        return Campaign.orderAvailability(u, this.map, 'defend');
+    }
+
+    highlightAction(action) {
         document.querySelectorAll('#actions button').forEach(btn => {
-            btn.classList.toggle('selected-action', btn.getAttribute('onclick') === `game.setAction('${action}')`);
+            const onclick = btn.getAttribute('onclick') || '';
+            btn.classList.toggle('selected-action', onclick === `game.setAction('${action}')`);
         });
+    }
+
+    setAction(action, opts) {
+        if (action === 'cancel') {
+            this.cancelOrder();
+            return;
+        }
+        const silent = opts && opts.silent;
         const u = this.selected;
-        if (u && (action === 'defend' || action === 'hide')) {
-            if (action === 'hide') {
-                const t = Campaign.terrainAt(this.map, u.x, u.y);
-                if (!['shop', 'cottage', 'brick', 'dune', 'interior', 'trees'].includes(t)) {
-                    this.notify('Sem cobertura para emboscar (edifício, duna ou mata).');
-                    return;
-                }
+        if (u && this.phase === 'battle' && !this.gameOver) {
+            const av = Campaign.orderAvailability(u, this.map, action);
+            if (!av.ok) {
+                this.notify(av.reason);
+                return false;
             }
+        }
+        this.currentAction = action;
+        this.highlightAction(action);
+        if (u && (action === 'defend' || action === 'hide')) {
             u.order = action;
             u.dest = null;
-            this.log(this.teamName(u), action === 'defend' ? 'Cobrindo.' : 'Emboscada armada.', 'green');
+            if (!silent) this.confirmOrder(u, action);
+            this.refreshHud();
+        } else if (u && action === 'retreat') {
+            this.issueRetreat(u);
+        } else if (u && action === 'shoot' && !silent) {
+            this.log(this.teamName(u), Campaign.ORDER_VOICE.shoot, 'yellow');
+            this.notify(Campaign.ORDER_VOICE.shoot);
+        } else if (u && action === 'smoke' && !silent) {
+            this.notify('Escolha o ponto da fumaça.');
+        }
+        return true;
+    }
+
+    cancelOrder() {
+        const u = this.selected;
+        this.closeActionMenu();
+        this.currentAction = 'move';
+        this.highlightAction('move');
+        if (u && this.mine(u) && u.present && u.alive && !u.surrendered) {
+            u.dest = null;
+            if (u.order === 'run' || u.order === 'move' || u.order === 'retreat' || u.order === 'smoke') u.order = 'defend';
+            this.log(this.teamName(u), Campaign.ORDER_VOICE.cancel, 'yellow');
+            this.notify(Campaign.ORDER_VOICE.cancel);
             this.refreshHud();
         }
     }
 
+    issueRetreat(u) {
+        const back = u.side === 'Germany' ? 2 : -2;
+        const rx = Math.max(0, Math.min(this.map.width - 1, u.x + back));
+        const dest = this.findOpenTile(u, rx, u.y, 2) || this.pickDest(u, rx, u.y);
+        if (!dest) { this.notify('Recuo bloqueado.'); return false; }
+        u.order = 'retreat';
+        u.dest = dest;
+        this.confirmOrder(u, 'retreat');
+        this.addOrderLine(u.x, u.y, dest.x, dest.y);
+        this.refreshHud();
+        return true;
+    }
+
+    issueMove(u, tx, ty, act) {
+        if (!Campaign.inBounds(this.map, tx, ty)) {
+            this.notify('Fora do mapa.');
+            return false;
+        }
+        if (!this.map.passable(u, tx, ty)) {
+            this.notify(u.type === 'tank' ? 'O tanque não entra aí.' : 'Terreno intransitável.');
+            return false;
+        }
+        const occ = this.unitAt(tx, ty);
+        if (occ && occ !== u && this.seen(occ)) { this.notify('Posição ocupada.'); return false; }
+        if (occ && occ !== u) { this.notify('Algo bloqueia o caminho.'); return false; }
+        const av = Campaign.orderAvailability(u, this.map, act);
+        if (!av.ok) { this.notify(av.reason); return false; }
+        u.order = act === 'run' ? 'run' : 'move';
+        u.dest = { x: tx, y: ty };
+        this.confirmOrder(u, u.order);
+        this.addOrderLine(u.x, u.y, tx, ty);
+        this.refreshHud();
+        return true;
+    }
+
+    issueSmoke(u, tx, ty) {
+        const av = Campaign.orderAvailability(u, this.map, 'smoke');
+        if (!av.ok) { this.notify(av.reason); return false; }
+        if (!Campaign.inBounds(this.map, tx, ty)) { this.notify('Fora do mapa.'); return false; }
+        if (Campaign.manhattan(u, { x: tx, y: ty }) > 3) { this.notify('A fumaça só alcança até 3 casas.'); return false; }
+        u.smoke = Math.max(0, (u.smoke || 0) - 1);
+        const cloud = { x: tx, y: ty, until: this.elapsed + 22, seed: Math.floor(this.elapsed * 10) };
+        this.smokes.push(cloud);
+        if (this.map) { this.map.smokes = this.smokes; this.map.smokeNow = this.elapsed; }
+        this.confirmOrder(u, 'smoke');
+        this.addEffect('smoke', { x: tx, y: ty, ox: 0, oy: 0, life: 220, seed: cloud.seed });
+        this.currentAction = 'move';
+        this.highlightAction('move');
+        this.refreshHud();
+        this.computeVisibility();
+        return true;
+    }
+
     handleClick(tx, ty) {
-        if (this.phase !== 'battle' || this.gameOver || this.paused) return;
-        if (!Campaign.inBounds(this.map, tx, ty)) return;
+        if (this.phase !== 'battle' || this.gameOver) return;
+        // ordens valem na pausa (como no CC1); só o relógio para
+        if (this._ignoreNextClick) { this._ignoreNextClick = false; return; }
+        if (!Campaign.inBounds(this.map, tx, ty)) {
+            this.notify('Fora do mapa.');
+            return;
+        }
         const clicked = this.unitAt(tx, ty);
         const act = this.currentAction || 'move';
-        if (clicked && this.mine(clicked) && clicked.alive && !clicked.surrendered && act !== 'shoot') {
+        if (clicked && this.mine(clicked) && clicked.alive && !clicked.surrendered && act !== 'shoot' && act !== 'smoke') {
             this.selected = clicked;
             this.refreshHud();
             return;
         }
-        if (clicked && this.mine(clicked) && act === 'shoot' && clicked !== this.selected) {
+        if (clicked && this.mine(clicked) && (act === 'shoot' || act === 'smoke') && clicked !== this.selected) {
             this.selected = clicked;
             this.refreshHud();
             return;
@@ -618,6 +783,8 @@ class SalisburyGame {
             this.notify('Selecione um dos seus grupos.');
             return;
         }
+        const cmd = this.canCommand(u);
+        if (!cmd.ok) { this.notify(cmd.reason); return; }
         if (act === 'shoot') {
             if (clicked && clicked.side !== u.side && !this.seen(clicked)) {
                 this.notify('Sem alvo visível aí.');
@@ -627,7 +794,13 @@ class SalisburyGame {
                 this.notify('Selecione um alvo inimigo.');
                 return;
             }
+            const av = Campaign.orderAvailability(u, this.map, 'shoot');
+            if (!av.ok) { this.notify(av.reason); return; }
             this.resolveShot(u, clicked);
+            return;
+        }
+        if (act === 'smoke') {
+            this.issueSmoke(u, tx, ty);
             return;
         }
         if (act === 'defend' || act === 'hide') {
@@ -635,29 +808,10 @@ class SalisburyGame {
             return;
         }
         if (act === 'retreat') {
-            const back = u.side === 'Germany' ? 2 : -2;
-            const rx = Math.max(0, Math.min(this.map.width - 1, u.x + back));
-            const dest = this.pickDest(u, rx, u.y);
-            if (!dest) { this.notify('Recuo bloqueado.'); return; }
-            u.order = 'retreat';
-            u.dest = dest;
-            this.log(this.teamName(u), 'Recuando.', 'yellow');
-            this.addOrderLine(u.x, u.y, dest.x, dest.y);
-            this.refreshHud();
+            this.issueRetreat(u);
             return;
         }
-        if (!this.map.passable(u, tx, ty)) {
-            this.notify(u.type === 'tank' ? 'O tanque não entra aí.' : 'Terreno intransitável.');
-            return;
-        }
-        const occ = this.unitAt(tx, ty);
-        if (occ && occ !== u && this.seen(occ)) { this.notify('Posição ocupada.'); return; }
-        if (occ && occ !== u) { this.notify('Algo bloqueia o caminho.'); return; }
-        u.order = act === 'run' ? 'run' : 'move';
-        u.dest = { x: tx, y: ty };
-        this.log(this.teamName(u), act === 'run' ? 'Correndo.' : 'Avançando.', 'green');
-        this.addOrderLine(u.x, u.y, tx, ty);
-        this.refreshHud();
+        this.issueMove(u, tx, ty, act);
     }
 
     pickDest(u, x, y) {
@@ -706,12 +860,8 @@ class SalisburyGame {
 
     setupEvents() {
         window.addEventListener('resize', () => this.updateCanvasSize());
-        window.addEventListener('keydown', (e) => {
-            if (e.code === 'Space') {
-                e.preventDefault();
-                this.togglePause();
-            }
-        });
+        window.addEventListener('keydown', (e) => this.handleKey(e));
+        window.addEventListener('keyup', (e) => this.keys.delete(e.code));
         let isDragging = false, lastX = 0, lastY = 0, startX = 0, startY = 0;
         this.canvas.addEventListener('mousedown', (e) => {
             isDragging = true; this.dragMoved = false;
@@ -728,21 +878,36 @@ class SalisburyGame {
         window.addEventListener('mouseup', () => { isDragging = false; });
         this.canvas.addEventListener('click', (e) => {
             if (this.dragMoved) { this.dragMoved = false; return; }
-            const rect = this.canvas.getBoundingClientRect();
-            const sx = this.canvas.width / rect.width, sy = this.canvas.height / rect.height;
-            const x = Math.floor(((e.clientX - rect.left) * sx + this.viewportX) / (this.tileSize * this.zoomLevel));
-            const y = Math.floor(((e.clientY - rect.top) * sy + this.viewportY) / (this.tileSize * this.zoomLevel));
-            this.handleClick(x, y);
+            if (this.closeActionMenu(e)) return;
+            const t = this.tileFromEvent(e);
+            if (t) this.handleClick(t.x, t.y);
+        });
+        this.canvas.addEventListener('dblclick', (e) => {
+            e.preventDefault();
+            this._ignoreNextClick = true;
+            const t = this.tileFromEvent(e);
+            if (!t) return;
+            const u = this.unitAt(t.x, t.y);
+            if (u && this.seen(u)) this.centerOn(u.px, u.py);
+            else if (this.selected) this.centerOn(this.selected.px, this.selected.py);
+        });
+        this.canvas.addEventListener('contextmenu', (e) => {
+            e.preventDefault();
+            if (this.dragMoved) return;
+            const t = this.tileFromEvent(e);
+            this.handleRightClick(t, e);
         });
         this.canvas.addEventListener('mousemove', (e) => {
+            this.pointerOnCanvas = true;
             const rect = this.canvas.getBoundingClientRect();
             const sx = this.canvas.width / rect.width, sy = this.canvas.height / rect.height;
+            this.pointerPx = { x: (e.clientX - rect.left) * sx, y: (e.clientY - rect.top) * sy };
             this.hover = {
-                x: Math.floor(((e.clientX - rect.left) * sx + this.viewportX) / (this.tileSize * this.zoomLevel)),
-                y: Math.floor(((e.clientY - rect.top) * sy + this.viewportY) / (this.tileSize * this.zoomLevel))
+                x: Math.floor((this.pointerPx.x + this.viewportX) / (this.tileSize * this.zoomLevel)),
+                y: Math.floor((this.pointerPx.y + this.viewportY) / (this.tileSize * this.zoomLevel))
             };
         });
-        this.canvas.addEventListener('mouseleave', () => { this.hover = null; });
+        this.canvas.addEventListener('mouseleave', () => { this.hover = null; this.pointerOnCanvas = false; this.pointerPx = null; });
         this.canvas.addEventListener('wheel', (e) => {
             e.preventDefault();
             this.handleZoom(e.deltaY > 0 ? -1 : 1);
@@ -775,6 +940,205 @@ class SalisburyGame {
         });
         const m2 = document.getElementById('openMission2');
         if (m2) m2.addEventListener('click', () => this.openMission2());
+        document.addEventListener('click', (e) => this.closeActionMenu(e));
+        const list = document.getElementById('teamList');
+        if (list) {
+            list.addEventListener('contextmenu', (e) => {
+                const row = e.target.closest && e.target.closest('.team-row');
+                if (!row) return;
+                e.preventDefault();
+                const u = this.state.units.find(x => x.id === row.dataset.id);
+                if (!u || !this.mine(u)) return;
+                this.selected = u;
+                this.refreshHud();
+                if (u.present) this.openActionMenu(e.clientX, e.clientY);
+            });
+        }
+    }
+
+    tileFromEvent(e) {
+        const rect = this.canvas.getBoundingClientRect();
+        if (!rect.width || !rect.height) return null;
+        const sx = this.canvas.width / rect.width, sy = this.canvas.height / rect.height;
+        return {
+            x: Math.floor(((e.clientX - rect.left) * sx + this.viewportX) / (this.tileSize * this.zoomLevel)),
+            y: Math.floor(((e.clientY - rect.top) * sy + this.viewportY) / (this.tileSize * this.zoomLevel))
+        };
+    }
+
+    overlayOpen() {
+        return ['sideOverlay', 'briefingOverlay', 'debriefOverlay', 'mission2Overlay']
+            .some(id => { const el = document.getElementById(id); return el && !el.hidden; });
+    }
+
+    handleKey(e) {
+        const tag = (e.target && e.target.tagName) || '';
+        if (tag === 'INPUT' || tag === 'TEXTAREA') return;
+        this.keys.add(e.code);
+        if (['Space', 'ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(e.code)) e.preventDefault();
+        if (e.code === 'Escape') {
+            e.preventDefault();
+            if (this.isActionMenuOpen()) this.closeActionMenu();
+            else if (this.phase === 'battle' && !this.gameOver) this.cancelOrder();
+            return;
+        }
+        if (e.code === 'Space') {
+            e.preventDefault();
+            this.togglePause();
+            return;
+        }
+        if (this.overlayOpen() || this.phase !== 'battle' || this.gameOver) return;
+        const map = {
+            KeyM: 'move', KeyC: 'run', KeyD: 'defend', KeyF: 'shoot', KeyE: 'hide', KeyR: 'retreat',
+            KeyS: 'smoke'
+        };
+        if (map[e.code]) {
+            e.preventDefault();
+            this.setAction(map[e.code]);
+            return;
+        }
+        if (e.code.startsWith('Digit') || e.code.startsWith('Numpad')) {
+            const n = parseInt(e.code.replace('Digit', '').replace('Numpad', ''), 10);
+            if (n >= 1 && n <= 6) {
+                e.preventDefault();
+                this.selectTeamByIndex(n - 1);
+            }
+        }
+    }
+
+    selectTeamByIndex(i) {
+        const mine = this.state.units.filter(u => u.side === this.side);
+        const u = mine[i];
+        if (!u) return;
+        this.selected = u;
+        if (u.present) this.centerOn(u.px, u.py);
+        this.refreshHud();
+    }
+
+    commandableTeams() {
+        return this.state.units.filter(u => this.mine(u) && u.present && u.alive && !u.surrendered);
+    }
+
+    handleRightClick(tile, e) {
+        if (this.phase !== 'battle' || this.gameOver) return;
+        if (!tile || !Campaign.inBounds(this.map, tile.x, tile.y)) {
+            this.closeActionMenu();
+            return;
+        }
+        const clicked = this.unitAt(tile.x, tile.y);
+        if (clicked && this.mine(clicked) && clicked.present) {
+            this.selected = clicked;
+            this.refreshHud();
+            this.openActionMenu(e.clientX, e.clientY);
+            return;
+        }
+        if (this.selected && this.mine(this.selected) && this.selected.present) {
+            // chão com um grupo selecionado: abre o menu de ações no cursor
+            this.openActionMenu(e.clientX, e.clientY, tile);
+            return;
+        }
+        this.closeActionMenu();
+    }
+
+    isActionMenuOpen() {
+        const el = document.getElementById('actionMenu');
+        return !!(el && !el.hidden);
+    }
+
+    closeActionMenu(e) {
+        const el = document.getElementById('actionMenu');
+        if (!el || el.hidden) return false;
+        if (e && el.contains(e.target)) return false;
+        el.hidden = true;
+        el.innerHTML = '';
+        this._menuTile = null;
+        return true;
+    }
+
+    openActionMenu(cx, cy, tile) {
+        const u = this.selected;
+        const el = document.getElementById('actionMenu');
+        if (!el || !u) return;
+        this._menuTile = tile || null;
+        // Fumaça só aparece para pioneiros (ou quem ainda tiver granada); senão some do menu
+        const shown = ['move', 'run', 'hide', 'defend', 'shoot']
+            .concat(u.type === 'pioneer' || (u.smoke || 0) > 0 ? ['smoke'] : [])
+            .concat(['retreat', 'cancel']);
+        const keys = { move: 'M', run: 'C', hide: 'E', defend: 'D', shoot: 'F', smoke: 'S', retreat: 'R', cancel: 'Esc' };
+        el.innerHTML = '';
+        const title = document.createElement('div');
+        title.className = 'ctx-title';
+        title.textContent = this.teamName(u);
+        el.appendChild(title);
+        shown.forEach(act => {
+            const av = Campaign.orderAvailability(u, this.map, act);
+            const btn = document.createElement('button');
+            btn.type = 'button';
+            btn.className = 'ctx-item' + (av.ok ? '' : ' disabled');
+            btn.dataset.action = act;
+            if (!av.ok) btn.title = av.reason;
+            const lab = document.createElement('span');
+            lab.className = 'ctx-label';
+            lab.textContent = Campaign.ORDER_LABELS[act];
+            const k = document.createElement('span');
+            k.className = 'ctx-key';
+            k.textContent = keys[act] || '';
+            btn.appendChild(lab);
+            btn.appendChild(k);
+            if (av.ok) {
+                btn.addEventListener('click', (ev) => {
+                    ev.stopPropagation();
+                    this.closeActionMenu();
+                    if (act === 'cancel') this.cancelOrder();
+                    else if ((act === 'move' || act === 'run') && this._menuTile) {
+                        this.currentAction = act;
+                        this.highlightAction(act);
+                        this.issueMove(u, this._menuTile.x, this._menuTile.y, act);
+                    } else if (act === 'smoke' && this._menuTile) {
+                        this.issueSmoke(u, this._menuTile.x, this._menuTile.y);
+                    } else {
+                        this.setAction(act);
+                    }
+                });
+            } else {
+                btn.addEventListener('click', (ev) => {
+                    ev.stopPropagation();
+                    this.notify(av.reason);
+                });
+            }
+            el.appendChild(btn);
+        });
+        el.hidden = false;
+        const pad = 6;
+        const vw = window.innerWidth, vh = window.innerHeight;
+        const w = el.offsetWidth || 180, h = el.offsetHeight || 220;
+        let x = cx, y = cy;
+        if (x + w + pad > vw) x = Math.max(pad, vw - w - pad);
+        if (y + h + pad > vh) y = Math.max(pad, vh - h - pad);
+        el.style.left = x + 'px';
+        el.style.top = y + 'px';
+    }
+
+    scrollCamera(dt) {
+        if (this.phase === 'select' || this.phase === 'briefing') return;
+        const speed = 420 * (dt || 0.016);
+        let dx = 0, dy = 0;
+        if (this.keys.has('ArrowLeft')) dx -= 1;
+        if (this.keys.has('ArrowRight')) dx += 1;
+        if (this.keys.has('ArrowUp')) dy -= 1;
+        if (this.keys.has('ArrowDown')) dy += 1;
+        const edge = 28;
+        if (this.pointerOnCanvas && this.pointerPx && !this.dragMoved) {
+            if (this.pointerPx.x < edge) dx -= 1;
+            if (this.pointerPx.x > this.canvas.width - edge) dx += 1;
+            if (this.pointerPx.y < edge) dy -= 1;
+            if (this.pointerPx.y > this.canvas.height - edge) dy += 1;
+        }
+        if (!dx && !dy) return;
+        const len = Math.hypot(dx, dy) || 1;
+        this.viewportX += (dx / len) * speed;
+        this.viewportY += (dy / len) * speed;
+        this.constrainViewport();
     }
 
     handleZoom(delta) {
@@ -822,7 +1186,12 @@ class SalisburyGame {
         this.state.units.filter(u => u.present && u.type === 'tank' && (!u.alive || u.lost)).forEach((u, k) => {
             for (let i = 0; i < 3; i++) CC1Art.drawSmoke(ctx, (u.px + 0.5) * ts, (u.py + 0.5) * ts, (t * 40 + i * 80) % 240, 240, k * 7 + i);
         });
+        this.smokes.forEach((c, i) => {
+            const age = Math.max(0, 22 - (c.until - t));
+            CC1Art.drawSmoke(ctx, (c.x + 0.5) * ts, (c.y + 0.5) * ts, age * 8, 200, (c.seed || 0) + i);
+        });
         if (this.selected) this.drawSelection(ctx, this.selected);
+        this.drawMovePreview(ctx);
         this.drawFireLine(ctx);
         this.effects.forEach(e => {
             if (e.type === 'smoke') CC1Art.drawSmoke(ctx, (e.x + 0.5) * ts + e.ox, (e.y + 0.5) * ts + e.oy, e.maxLife - e.life, e.maxLife, e.seed);
@@ -844,14 +1213,75 @@ class SalisburyGame {
         }
     }
 
-    // linha vermelha de tiro enquanto o jogador escolhe o alvo
+    drawDash(ctx, x0, y0, x1, y1, color, alpha) {
+        const ts = this.tileSize;
+        const ax = (x0 + 0.5) * ts, ay = (y0 + 0.5) * ts, bx = (x1 + 0.5) * ts, by = (y1 + 0.5) * ts;
+        const len = Math.hypot(bx - ax, by - ay);
+        ctx.fillStyle = color.replace('ALPHA', String(alpha == null ? 1 : alpha));
+        for (let k = 0; k < len; k += 2) {
+            if ((k / 2) % 4 === 3) continue;
+            ctx.fillRect(Math.round(ax + (bx - ax) * k / len), Math.round(ay + (by - ay) * k / len), 2, 2);
+        }
+    }
+
+    // linha de tiro: verde se há linha de visão e alcance; vermelha se o alvo está bloqueado
     drawFireLine(ctx) {
         const u = this.selected;
         if (!u || this.currentAction !== 'shoot' || !this.hover || this.phase !== 'battle') return;
-        this.drawRedLine(ctx, u.px, u.py, this.hover.x, this.hover.y, 0.9);
-        const ts = this.tileSize, x = this.hover.x * ts + ts / 2, y = this.hover.y * ts + ts / 2;
-        ctx.fillStyle = '#e62014';
+        const hx = this.hover.x, hy = this.hover.y;
+        const target = this.unitAt(hx, hy);
+        let ok = false;
+        if (target && target.side !== u.side && this.seen(target)) {
+            ok = Campaign.canShoot(this.map, u, target).ok;
+        } else if (Campaign.inBounds(this.map, hx, hy)) {
+            const fake = { x: hx, y: hy, alive: true, surrendered: false, side: this.enemy };
+            const chk = Campaign.canShoot(this.map, u, fake);
+            ok = chk.ok || chk.reason === 'Alvo inválido.';
+            if (!Campaign.hasLos(this.map, u.x, u.y, hx, hy)) ok = false;
+            if (Campaign.manhattan(u, fake) > Campaign.rangeOf(u)) ok = false;
+        }
+        const color = ok ? 'rgba(40,200,50,ALPHA)' : 'rgba(230,30,20,ALPHA)';
+        this.drawDash(ctx, u.px, u.py, hx, hy, color, 0.95);
+        const ts = this.tileSize, x = hx * ts + ts / 2, y = hy * ts + ts / 2;
+        ctx.fillStyle = ok ? '#28c832' : '#e62014';
         ctx.fillRect(x - 6, y, 4, 1); ctx.fillRect(x + 3, y, 4, 1); ctx.fillRect(x, y - 6, 1, 4); ctx.fillRect(x, y + 3, 1, 4);
+    }
+
+    drawFlag(ctx, x, y, color) {
+        const ts = this.tileSize;
+        const px = Math.round((x + 0.5) * ts), py = Math.round((y + 0.5) * ts);
+        ctx.fillStyle = '#000';
+        ctx.fillRect(px - 1, py - 8, 2, 12);
+        ctx.fillStyle = color;
+        ctx.fillRect(px + 1, py - 8, 7, 5);
+        ctx.strokeStyle = color;
+        ctx.lineWidth = 1;
+        ctx.strokeRect(Math.round(x * ts) + 1.5, Math.round(y * ts) + 1.5, ts - 3, ts - 3);
+    }
+
+    // prévia do caminho até o cursor e bandeira no destino já ordenado
+    drawMovePreview(ctx) {
+        if (this.phase !== 'battle' || this.gameOver) return;
+        const u = this.selected;
+        if (!u || !this.mine(u) || !u.present) return;
+        if (u.dest) this.drawFlag(ctx, u.dest.x, u.dest.y, '#f0e040');
+        const act = this.currentAction || 'move';
+        if (!this.hover || (act !== 'move' && act !== 'run' && act !== 'smoke')) return;
+        const hx = this.hover.x, hy = this.hover.y;
+        if (!Campaign.inBounds(this.map, hx, hy)) return;
+        if (u.dest && u.dest.x === hx && u.dest.y === hy) return;
+        if (act === 'smoke') {
+            const ok = Campaign.manhattan(u, this.hover) <= 3 && Campaign.inBounds(this.map, hx, hy);
+            const color = ok ? 'rgba(180,180,180,ALPHA)' : 'rgba(230,30,20,ALPHA)';
+            this.drawDash(ctx, u.px, u.py, hx, hy, color, 0.85);
+            return;
+        }
+        const pass = this.map.passable(u, hx, hy);
+        const occ = this.unitAt(hx, hy);
+        const free = pass && (!occ || occ === u);
+        const color = free ? 'rgba(40,200,50,ALPHA)' : 'rgba(230,30,20,ALPHA)';
+        this.drawDash(ctx, u.px, u.py, hx, hy, color, 0.85);
+        if (free) this.drawFlag(ctx, hx, hy, '#3cdc3c');
     }
 
     drawSelection(ctx, u) {
