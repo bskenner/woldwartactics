@@ -221,8 +221,9 @@ class SalisburyGame {
             Campaign.recoverMorale(u, dt, this.elapsed - (u.lastHitAt != null ? u.lastHitAt : -99));
             const running = u.order === 'run' || u.order === 'retreat';
             const moving = !!u.dest && Campaign.moveSpeedMps(u, null) > 0;
-            const crawling = moving && !running && (u.order === 'hide' || (u.suppression || 0) >= 40);
-            Campaign.applyFatigue(u, moving ? (running ? true : crawling ? 'crawl' : 'walk') : false, dt);
+            const sneaking = moving && u.order === 'sneak';
+            const crawling = moving && !running && !sneaking && (u.order === 'hide' || (u.suppression || 0) >= 40);
+            Campaign.applyFatigue(u, moving ? (running ? true : sneaking ? 'sneak' : crawling ? 'crawl' : 'walk') : false, dt);
             if (u.cooldown > 0) u.cooldown -= dt;
             this.stepMove(u, dt);
             u.inside = this.isInside(u);
@@ -254,7 +255,8 @@ class SalisburyGame {
         this.state.units.forEach(u => {
             if (this.mine(u) || !u.present) return;
             if ((u.revealUntil || 0) > this.elapsed) { vis.add(u.id); return; }
-            if (mine.some(m => Campaign.hasLos(this.map, m.x, m.y, u.x, u.y))) vis.add(u.id);
+            // quem avança com cuidado só é notado de perto (ou logo depois de atirar)
+            if (mine.some(m => Campaign.canDetect(this.map, m, u, this.elapsed))) vis.add(u.id);
         });
         this.visible = vis;
         return vis;
@@ -367,7 +369,7 @@ class SalisburyGame {
             if (!u.path) {
                 if (this.mine(u)) this.notify('Sem caminho até lá.');
                 u.dest = null;
-                if (u.order === 'move' || u.order === 'run') u.order = 'defend';
+                if (['move', 'run', 'sneak'].includes(u.order)) u.order = 'defend';
                 return;
             }
         }
@@ -404,7 +406,7 @@ class SalisburyGame {
         if (!u.path.length) {
             u.dest = null;
             u.path = null;
-            if (u.order === 'move' || u.order === 'run') u.order = 'defend';
+            if (['move', 'run', 'sneak'].includes(u.order)) u.order = 'defend';
         }
         this.tryCapture(u);
     }
@@ -492,6 +494,8 @@ class SalisburyGame {
             }
             if (look === 'pinned') return;
             if (u.cooldown > 0 || u.order === 'run' || u.order === 'retreat') return;
+            // com cuidado: não atira enquanto avança, a menos que tenha levado fogo há pouco
+            if (u.order === 'sneak' && u.dest && this.elapsed - (u.lastHitAt || -99) > 4) return;
             const att = u.lastAttacker && this.state.units.find(o => o.id === u.lastAttacker);
             const enemy = att && this.elapsed - (u.lastHitAt || -99) < 20 && this.canEngage(u, att) ? att : this.nearestEnemy(u);
             if (!enemy) return;
@@ -619,7 +623,7 @@ class SalisburyGame {
         let best = null, bestD = Infinity;
         this.fieldUnits().forEach(o => {
             if (o.side === u.side || !o.alive || o.surrendered) return;
-            if (!Campaign.hasLos(this.map, u.x, u.y, o.x, o.y)) return;
+            if (!Campaign.canDetect(this.map, u, o, this.elapsed)) return;
             const d = Campaign.distMeters(u, o);
             if (d < bestD) { bestD = d; best = o; }
         });
@@ -636,8 +640,8 @@ class SalisburyGame {
         let emptyNote = false;
         const who = this.teamName(shooter), tgt = this.teamName(target);
         shooter.lastFire = this.elapsed;
-        if (!this.mine(shooter)) shooter.revealUntil = this.elapsed + 3;
-        else this.addEffect('fireline', { x0: shooter.x, y0: shooter.y, x1: target.x, y1: target.y, life: 50 });
+        shooter.revealUntil = this.elapsed + 3; // quem atira se revela (inclusive quem avançava com cuidado)
+        if (this.mine(shooter)) this.addEffect('fireline', { x0: shooter.x, y0: shooter.y, x1: target.x, y1: target.y, life: 50 });
         if (shooter.type === 'tank') {
             const r = Campaign.fireCannon(shooter);
             Campaign.syncTankShells(this.state);
@@ -918,7 +922,7 @@ class SalisburyGame {
         this.highlightAction('move');
         if (u && this.mine(u) && u.present && u.alive && !u.surrendered) {
             u.dest = null;
-            if (u.order === 'run' || u.order === 'move' || u.order === 'retreat' || u.order === 'smoke') u.order = 'defend';
+            if (['run', 'move', 'sneak', 'retreat', 'smoke'].includes(u.order)) u.order = 'defend';
             this.log(this.teamName(u), Campaign.ORDER_VOICE.cancel, 'yellow');
             this.notify(Campaign.ORDER_VOICE.cancel);
             this.refreshHud();
@@ -952,7 +956,7 @@ class SalisburyGame {
         if (occ && occ !== u) { this.notify('Algo bloqueia o caminho.'); return false; }
         const av = Campaign.orderAvailability(u, this.map, act);
         if (!av.ok) { this.notify(av.reason); return false; }
-        u.order = act === 'run' ? 'run' : 'move';
+        u.order = act === 'run' ? 'run' : act === 'sneak' ? 'sneak' : 'move';
         u.dest = { x: tx, y: ty };
         u.path = null;
         this.confirmOrder(u, u.order, '(' + Campaign.formatMeters(Campaign.distMeters(u, u.dest)) + ')');
@@ -1247,7 +1251,7 @@ class SalisburyGame {
         }
         if (this.overlayOpen() || (this.phase !== 'battle' && this.phase !== 'deploy') || this.gameOver) return;
         const map = {
-            KeyM: 'move', KeyC: 'run', KeyD: 'defend', KeyF: 'shoot', KeyE: 'hide', KeyR: 'retreat',
+            KeyM: 'move', KeyC: 'run', KeyV: 'sneak', KeyD: 'defend', KeyF: 'shoot', KeyE: 'hide', KeyR: 'retreat',
             KeyS: 'smoke'
         };
         if (map[e.code]) {
@@ -1320,17 +1324,18 @@ class SalisburyGame {
         this._menuTile = tile || null;
         // Fumaça só aparece para pioneiros (ou quem ainda tiver granada); senão some do menu
         const deploy = this.phase === 'deploy';
-        const shown = deploy ? ['defend', 'hide'] : ['move', 'run', 'hide', 'defend', 'shoot']
-            .concat(u.type === 'pioneer' || (u.smoke || 0) > 0 ? ['smoke'] : [])
-            .concat(['retreat', 'cancel']);
-        const keys = { move: 'M', run: 'C', hide: 'E', defend: 'D', shoot: 'F', smoke: 'S', retreat: 'R', cancel: 'Esc' };
+        // coluna de ações pedida pelo Bruno: Mover / Correr / Mover com cuidado / Defender / Atirar / Emboscar.
+        // Fumaça (S), Recuar (R) e Cancelar ordem (Esc) continuam pelos atalhos.
+        const shown = ['move', 'run', 'sneak', 'defend', 'shoot', 'hide'];
+        const keys = { move: 'M', run: 'C', sneak: 'V', hide: 'E', defend: 'D', shoot: 'F' };
         el.innerHTML = '';
         const title = document.createElement('div');
         title.className = 'ctx-title';
         title.textContent = this.teamName(u) + (deploy ? ' · postura inicial' : '');
         el.appendChild(title);
         shown.forEach(act => {
-            const av = Campaign.orderAvailability(u, this.map, act);
+            let av = Campaign.orderAvailability(u, this.map, act);
+            if (deploy && act !== 'defend' && act !== 'hide') av = { ok: false, reason: 'Disponível depois que a batalha começar.' };
             const btn = document.createElement('button');
             btn.type = 'button';
             btn.className = 'ctx-item' + (av.ok ? '' : ' disabled');
@@ -1350,7 +1355,7 @@ class SalisburyGame {
                     this.closeActionMenu();
                     if (deploy) this.setDeployStance(act);
                     else if (act === 'cancel') this.cancelOrder();
-                    else if ((act === 'move' || act === 'run') && this._menuTile) {
+                    else if ((act === 'move' || act === 'run' || act === 'sneak') && this._menuTile) {
                         this.currentAction = act;
                         this.highlightAction(act);
                         this.issueMove(u, this._menuTile.x, this._menuTile.y, act);
@@ -1550,6 +1555,17 @@ class SalisburyGame {
         this.drawMeterLabel(ctx, hx, hy, label, ok ? '#7cf07c' : '#ff7a6a');
     }
 
+    // prévia de "Mover com cuidado": pontos azuis bem espaçados, diferente do tracejado normal
+    drawDotted(ctx, x0, y0, x1, y1, color) {
+        const ts = this.tileSize;
+        const ax = (x0 + 0.5) * ts, ay = (y0 + 0.5) * ts, bx = (x1 + 0.5) * ts, by = (y1 + 0.5) * ts;
+        const len = Math.hypot(bx - ax, by - ay);
+        ctx.fillStyle = color.replace('ALPHA', '0.95');
+        for (let k = 0; k < len; k += 9) {
+            ctx.fillRect(Math.round(ax + (bx - ax) * k / len) - 1, Math.round(ay + (by - ay) * k / len) - 1, 3, 3);
+        }
+    }
+
     drawFlag(ctx, x, y, color) {
         const ts = this.tileSize;
         const px = Math.round((x + 0.5) * ts), py = Math.round((y + 0.5) * ts);
@@ -1569,7 +1585,7 @@ class SalisburyGame {
         if (!u || !this.mine(u) || !u.present) return;
         if (u.dest) this.drawFlag(ctx, u.dest.x, u.dest.y, '#f0e040');
         const act = this.currentAction || 'move';
-        if (!this.hover || (act !== 'move' && act !== 'run' && act !== 'smoke')) return;
+        if (!this.hover || (act !== 'move' && act !== 'run' && act !== 'sneak' && act !== 'smoke')) return;
         const hx = this.hover.x, hy = this.hover.y;
         if (!Campaign.inBounds(this.map, hx, hy)) return;
         if (u.dest && u.dest.x === hx && u.dest.y === hy) return;
@@ -1584,8 +1600,9 @@ class SalisburyGame {
         const pass = this.map.passable(u, hx, hy);
         const occ = this.unitAt(hx, hy);
         const free = pass && (!occ || occ === u);
-        const color = free ? 'rgba(40,200,50,ALPHA)' : 'rgba(230,30,20,ALPHA)';
-        this.drawDash(ctx, u.px, u.py, hx, hy, color, 0.85);
+        const color = !free ? 'rgba(230,30,20,ALPHA)' : act === 'sneak' ? 'rgba(90,170,255,ALPHA)' : act === 'run' ? 'rgba(240,220,60,ALPHA)' : 'rgba(40,200,50,ALPHA)';
+        if (act === 'sneak' && free) this.drawDotted(ctx, u.px, u.py, hx, hy, color);
+        else this.drawDash(ctx, u.px, u.py, hx, hy, color, 0.85);
         if (free) {
             this.drawFlag(ctx, hx, hy, '#3cdc3c');
             // distância e tempo estimado na marcha escolhida (andar ~1,4 m/s, correr ~3,5 m/s)

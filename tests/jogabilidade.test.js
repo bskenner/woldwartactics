@@ -39,7 +39,9 @@ test('frases de confirmação em pt-BR e rótulos do menu', () => {
     assert.equal(Campaign.ORDER_VOICE.move, 'Entendido, movendo!');
     assert.equal(Campaign.ORDER_VOICE.run, 'Entendido, correndo!');
     assert.equal(Campaign.ORDER_VOICE.defend, 'Entendido, cobrindo!');
-    assert.equal(Campaign.ORDER_LABELS.shoot, 'Disparar');
+    assert.equal(Campaign.ORDER_LABELS.shoot, 'Atirar');
+    assert.equal(Campaign.ORDER_LABELS.sneak, 'Mover com cuidado');
+    assert.equal(Campaign.ORDER_VOICE.sneak, 'Entendido, avançando com cuidado!');
     assert.equal(Campaign.ORDER_LABELS.smoke, 'Fumaça');
     assert.equal(Campaign.ORDER_LABELS.cancel, 'Cancelar ordem');
     const forms = ['acção', 'esquadra', 'seleccion', 'contacto'];
