@@ -15,7 +15,7 @@ const Campaign = (() => {
     // Escala do Close Combat: cada casa do mapa tem 10 m (48 px na tela = 10 m; 1 px ≈ 0,21 m).
     const METERS_PER_TILE = 10;
     // Armas em metros. "effective" é onde a pontaria ainda vale a pena (fogo automático);
-    // "range" é o máximo que uma ordem de Disparar alcança. Recarga em segundos.
+    // "range" é o máximo que uma ordem de Atirar alcança. Recarga em segundos.
     const WEAPONS = {
         rifle: { label: 'Fuzis', range: 400, effective: 300, cooldown: 4.0, damage: 11, suppress: 7 },
         mg: { label: 'Metralhadora', range: 650, effective: 450, cooldown: 3.0, damage: 14, suppress: 12 },
@@ -27,7 +27,7 @@ const Campaign = (() => {
     // Distância em que um inimigo "em cima" pesa na rendição (CC: cerca de 30 m).
     const CLOSE_RANGE_M = 30;
     // Velocidades em m/s (Close Combat: andar ~1,4; correr ~3,5; rastejar ~0,4).
-    const SPEED = { walk: 1.4, run: 3.5, crawl: 0.4, panic: 3.0, tankRoad: 6.0, tankOffRoad: 3.5, tankSand: 2.5 };
+    const SPEED = { walk: 1.4, run: 3.5, crawl: 0.4, sneak: 0.6, panic: 3.0, tankRoad: 6.0, tankOffRoad: 3.5, tankSand: 2.5 };
     // Zonas de posicionamento (casas, inclusivas). Alemães: dunas e praia do desembarque;
     // americanos: a cidade, a oeste da Ocean Front (cottages, lojas da Broadway, delegacia).
     const DEPLOY_ZONES = {
@@ -229,11 +229,14 @@ const Campaign = (() => {
     // Fadiga na escala do CC: correr ~2,5 min seguidos esgota um grupo descansado;
     // andar cansa devagar; parado recupera (~2 min para sair de "Cansado").
     // running: true (correndo), 'walk' (andando), 'crawl' (rastejando) ou falso (parado).
-    const FATIGUE_RATE = { run: 0.007, crawl: 0.003, walk: 0.0012, rest: -0.004 };
+    const FATIGUE_RATE = { run: 0.007, crawl: 0.003, walk: 0.0012, sneak: 0.0006, rest: -0.004 };
+    // Detecção (m): só quem avança com cuidado se esconde à distância; o resto é visto por linha de visão.
+    const SNEAK_DETECT_M = 80;   // quem avança com cuidado só é notado a até 80 m
+    const REVEAL_AFTER_FIRE_S = 3;
     function applyFatigue(unit, running, dtSeconds) {
         const dt = Math.max(0, dtSeconds || 0);
         if (!unit || !unit.alive || unit.surrendered) return unit ? unit.fatigue : 0;
-        const mode = running === true ? 'run' : running === 'walk' ? 'walk' : running === 'crawl' ? 'crawl' : running ? 'run' : 'rest';
+        const mode = running === true ? 'run' : running === 'walk' ? 'walk' : running === 'crawl' ? 'crawl' : running === 'sneak' ? 'sneak' : running ? 'run' : 'rest';
         unit.fatigue = Math.max(0, Math.min(1, (unit.fatigue || 0) + FATIGUE_RATE[mode] * dt));
         return unit.fatigue;
     }
@@ -430,6 +433,7 @@ const Campaign = (() => {
             else if (t === 'trees') f *= 0.7;
         }
         if (shooter.dest) f *= 0.5;                          // atirar andando
+        if (target.dest && target.order === 'sneak') f *= 0.6; // avançando com cuidado, agachado: difícil de acertar
         if (target.dest && (target.order === 'run' || target.order === 'retreat')) f *= 1.15; // alvo correndo no aberto
         f *= 1 - (shooter.fatigue || 0) * 0.35;              // cansaço tira a pontaria
         if ((target.suppression || 0) >= 70) f *= 0.5;       // colado no chão: alvo difícil
@@ -471,7 +475,9 @@ const Campaign = (() => {
         if (look === 'panic') return SPEED.panic * (1 - (unit.fatigue || 0) * 0.4);
         const fat = unit.fatigue || 0;
         let v;
-        if (unit.order === 'run' || unit.order === 'retreat') {
+        if (unit.order === 'sneak') {
+            v = SPEED.sneak * (1 - fat * 0.3); // agachado/rastejando, ~0,6 m/s
+        } else if (unit.order === 'run' || unit.order === 'retreat') {
             v = SPEED.run * (1 - fat * 0.45);
             // exaustos não conseguem mais correr de verdade
             if (fat >= 0.85) v = Math.min(v, SPEED.walk * 1.2);
@@ -569,6 +575,7 @@ const Campaign = (() => {
         if (unit.type === 'tank' && (unit.gunEmpty || unit.shells <= 0)) return { label: 'Canhão vazio', tone: 'yellow' };
         if (unit.dest && unit.order === 'retreat') return { label: 'Recuando', tone: 'yellow' };
         if (unit.dest && unit.order === 'run') return { label: 'Correndo', tone: 'yellow' };
+        if (unit.dest && unit.order === 'sneak') return { label: 'Avançando com cuidado', tone: 'green' };
         if (unit.dest) return { label: 'Reposicionando', tone: 'green' };
         if (unit.order === 'hide') return { label: 'Emboscada', tone: 'green' };
         if (unit.order === 'defend') return { label: 'Cobrindo', tone: 'green' };
@@ -600,12 +607,13 @@ const Campaign = (() => {
     }
 
     const ORDER_LABELS = {
-        move: 'Mover', run: 'Correr', hide: 'Emboscar', defend: 'Defender',
-        shoot: 'Disparar', smoke: 'Fumaça', retreat: 'Recuar', cancel: 'Cancelar ordem'
+        move: 'Mover', run: 'Correr', sneak: 'Mover com cuidado', hide: 'Emboscar', defend: 'Defender',
+        shoot: 'Atirar', smoke: 'Fumaça', retreat: 'Recuar', cancel: 'Cancelar ordem'
     };
     const ORDER_VOICE = {
         move: 'Entendido, movendo!',
         run: 'Entendido, correndo!',
+        sneak: 'Entendido, avançando com cuidado!',
         hide: 'Entendido, emboscada armada!',
         defend: 'Entendido, cobrindo!',
         shoot: 'Escolha o alvo.',
@@ -613,6 +621,19 @@ const Campaign = (() => {
         retreat: 'Entendido, recuando!',
         cancel: 'Ordem cancelada.'
     };
+
+    // Um grupo em "Mover com cuidado" (em movimento, sem ter atirado há pouco) só é notado de perto.
+    function isSneaking(unit, now) {
+        if (!unit || unit.order !== 'sneak' || !unit.dest) return false;
+        return !((unit.revealUntil || 0) > (now || 0));
+    }
+
+    // observer consegue notar target? Sem limite de distância, exceto contra quem avança com cuidado.
+    function canDetect(map, observer, target, now) {
+        if (!hasLos(map, observer.x, observer.y, target.x, target.y)) return false;
+        if (isSneaking(target, now) && distMeters(observer, target) > SNEAK_DETECT_M) return false;
+        return true;
+    }
 
     function hasSmoke(unit) {
         return !!(unit && unit.alive && !unit.surrendered && (unit.smoke || 0) > 0);
@@ -711,6 +732,7 @@ const Campaign = (() => {
     }
 
     return {
+        SNEAK_DETECT_M, isSneaking, canDetect,
         DEPLOY_ZONES, inDeployZone, LETHALITY, recoverMorale, METERS_PER_TILE, WEAPONS, THROW_RANGE_M, CLOSE_RANGE_M, SPEED, FATIGUE_RATE, INF_RANGE,
         distMeters, formatMeters, weaponOf, rangeMeters, effectiveMeters, rangeFactor, fireCooldown, moveSpeedMps,
         STORAGE_KEY, STORAGE_KEYS, TANK_SHELLS, CANNON_RANGE, MORALE_LABEL, BATTLE_SECONDS, SHERMAN_MISSION, SIDE_INFO,

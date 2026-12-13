@@ -49,8 +49,9 @@
                 <div class="action-stack" id="actions">
                     <button class="rail-btn action-btn selected-action" type="button" onclick="game.setAction('move')" title="Mover: avanço normal"><svg viewBox="0 0 16 16" class="i-green"><path d="M8 1l6 7H10v7H6V8H2z"/></svg><b>Mover</b></button>
                     <button class="rail-btn action-btn" type="button" onclick="game.setAction('run')" title="Correr: rápido, acumula fadiga"><svg viewBox="0 0 16 16" class="i-green"><path d="M8 0l5 5H10v2l3 0-5 5-5-5h3V5H3z"/><path d="M6 13h4v3H6z"/></svg><b>Correr</b></button>
+                    <button class="rail-btn action-btn" type="button" onclick="game.setAction('sneak')" title="Mover com cuidado (V): agachado, ~0,6 m/s, difícil de ver e de acertar"><svg viewBox="0 0 16 16" class="i-green"><path d="M8 3l4 5H9v7H7V8H4z"/><path d="M3 14h10v1H3z"/></svg><b>Cuidado</b></button>
                     <button class="rail-btn action-btn" type="button" onclick="game.setAction('defend')" title="Defender: segura a posição"><svg viewBox="0 0 16 16" class="i-yellow"><path d="M1 3l7 4 7-4v3L8 10 1 6z"/><path d="M1 8l7 4 7-4v3L8 15 1 11z"/></svg><b>Defender</b></button>
-                    <button class="rail-btn action-btn action-fire" type="button" onclick="game.setAction('shoot')" title="Disparar: escolha o alvo"><svg viewBox="0 0 16 16" class="i-red"><path d="M7 0h2v5H7zM7 11h2v5H7zM0 7h5v2H0zM11 7h5v2h-5z"/><path d="M7 7h2v2H7z"/></svg><b>Disparar</b></button>
+                    <button class="rail-btn action-btn action-fire" type="button" onclick="game.setAction('shoot')" title="Atirar (F): escolha o alvo"><svg viewBox="0 0 16 16" class="i-red"><path d="M7 0h2v5H7zM7 11h2v5H7zM0 7h5v2H0zM11 7h5v2h-5z"/><path d="M7 7h2v2H7z"/></svg><b>Atirar</b></button>
                     <button class="rail-btn action-btn" type="button" onclick="game.setAction('hide')" title="Emboscar: oculto até o inimigo chegar perto"><svg viewBox="0 0 16 16" class="i-green"><path d="M1 12c2-5 5-8 7-8s5 3 7 8z"/><path d="M5 12h6v2H5z"/></svg><b>Emboscar</b></button>
                     <button class="rail-btn action-btn" type="button" onclick="game.setAction('retreat')" title="Recuar: rompe o contato"><svg viewBox="0 0 16 16" class="i-red"><path d="M8 15l6-7H10V1H6v7H2z"/></svg><b>Recuar</b></button>
                 </div>
@@ -89,7 +90,7 @@
             <div class="minimap-wrap bevel-in stone">
                 <div class="dock-caption mm-caption" id="miniCaption">Salisbury 1</div>
                 <canvas id="miniMap" width="208" height="124" aria-label="Minimapa"></canvas>
-                <p id="fieldNotes">Antes da batalha: posicione as tropas e tecle Enter. Escala: 1 casa = 10 m. Espaço pausa. M C D F E R: ordens. 1–6 seleciona. Esc cancela. Botão direito: menu de ações.</p>
+                <p id="fieldNotes">Antes da batalha: posicione as tropas e tecle Enter. Escala: 1 casa = 10 m. Espaço pausa. M mover, C correr, V mover com cuidado, D defender, F atirar, E emboscar. Atalhos extras: S fumaça, R recuar, Esc cancela a ordem. 1–6 seleciona. Botão direito na tropa: coluna de ações.</p>
             </div>
         </div>
     </div>

@@ -721,6 +721,7 @@ const CC1Art = (() => {
     function poseOf(unit) {
         const ms = typeof Campaign !== 'undefined' ? Campaign.moraleState(unit) : 'ok';
         if (unit.order === 'hide' || ms === 'pinned' || ms === 'panic') return 'prone';
+        if (unit.dest && unit.order === 'sneak') return 'kneel'; // avançando com cuidado: agachado
         if (!unit.dest && (unit.order === 'defend' || ms === 'shaken')) return 'kneel';
         return 'stand';
     }
