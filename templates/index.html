@@ -27,6 +27,10 @@
                 <canvas id="gameCanvas"></canvas>
                 <div id="actionMenu" class="action-menu" hidden role="menu" aria-label="Ações do grupo"></div>
     <div id="toast" class="toast" role="status" aria-live="polite"></div>
+                <div id="deployBanner" class="deploy-banner" hidden role="region" aria-label="Posicionamento">
+                    <div class="deploy-text"><b>POSICIONAMENTO</b> — arraste os grupos (ou clique no grupo e depois no ponto) dentro da zona sombreada. D: Defender · E: Emboscar. O relógio só começa quando você iniciar.</div>
+                    <button type="button" id="startBattle" class="deploy-go">Iniciar batalha (Enter)</button>
+                </div>
             </div>
             <aside class="right-rail stone" aria-label="Comandos">
                 <div class="rail-zoom">
@@ -85,7 +89,7 @@
             <div class="minimap-wrap bevel-in stone">
                 <div class="dock-caption mm-caption" id="miniCaption">Salisbury 1</div>
                 <canvas id="miniMap" width="208" height="124" aria-label="Minimapa"></canvas>
-                <p id="fieldNotes">Espaço pausa. M C D F E R: ordens. 1–6 seleciona. Esc cancela. Botão direito: menu de ações.</p>
+                <p id="fieldNotes">Antes da batalha: posicione as tropas e tecle Enter. Escala: 1 casa = 10 m. Espaço pausa. M C D F E R: ordens. 1–6 seleciona. Esc cancela. Botão direito: menu de ações.</p>
             </div>
         </div>
     </div>

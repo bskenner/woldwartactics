@@ -608,3 +608,22 @@ svg.i-red { fill: #e04030; }
     min-width: 22px;
     text-align: right;
 }
+
+/* Posicionamento antes da batalha (como no Close Combat) */
+.deploy-banner {
+    position: absolute; left: 50%; bottom: 14px; transform: translateX(-50%);
+    display: flex; align-items: center; gap: 12px;
+    max-width: 92%;
+    background: rgba(0, 0, 0, 0.82); color: #f4f4ec;
+    border: 2px solid; border-color: var(--hilite) var(--black) var(--black) var(--hilite);
+    padding: 7px 10px; font: 11px Tahoma, sans-serif; z-index: 3;
+}
+.deploy-banner[hidden] { display: none; }
+.deploy-banner b { color: #f0e040; letter-spacing: .5px; }
+.deploy-go {
+    flex: none; cursor: pointer;
+    font: bold 11px Tahoma, sans-serif; color: #000; background: #c8c4b4;
+    border: 2px solid; border-color: #fff #404040 #404040 #fff; padding: 5px 10px;
+}
+.deploy-go:hover { background: #dcd8c8; }
+.deploy-go:active { border-color: #404040 #fff #fff #404040; }

@@ -12,8 +12,36 @@ const Campaign = (() => {
         Germany: { label: 'Kampfgruppe Berger', short: 'Alemanha', tankId: 'elsbeth', tankName: 'Elsbeth' },
         Allies: { label: 'Defesa de Salisbury', short: 'EUA', tankId: 'sherman', tankName: 'Sherman' }
     };
-    const CANNON_RANGE = 8;
-    const INF_RANGE = { rifle: 3, mg: 5, pioneer: 3, tank_mg: 4 };
+    // Escala do Close Combat: cada casa do mapa tem 10 m (48 px na tela = 10 m; 1 px ≈ 0,21 m).
+    const METERS_PER_TILE = 10;
+    // Armas em metros. "effective" é onde a pontaria ainda vale a pena (fogo automático);
+    // "range" é o máximo que uma ordem de Disparar alcança. Recarga em segundos.
+    const WEAPONS = {
+        rifle: { label: 'Fuzis', range: 400, effective: 300, cooldown: 4.0, damage: 11, suppress: 7 },
+        mg: { label: 'Metralhadora', range: 650, effective: 450, cooldown: 3.0, damage: 14, suppress: 12 },
+        pioneer: { label: 'Submetralhadora e fuzis', range: 250, effective: 120, cooldown: 3.5, damage: 11, suppress: 7 },
+        tank: { label: 'Canhão de 75 mm', range: 1000, effective: 800, cooldown: 7.0, damage: 12, suppress: 45 }
+    };
+    // Granadas de fumaça (e de mão) são lançadas a uns 30 m.
+    const THROW_RANGE_M = 30;
+    // Distância em que um inimigo "em cima" pesa na rendição (CC: cerca de 30 m).
+    const CLOSE_RANGE_M = 30;
+    // Velocidades em m/s (Close Combat: andar ~1,4; correr ~3,5; rastejar ~0,4).
+    const SPEED = { walk: 1.4, run: 3.5, crawl: 0.4, panic: 3.0, tankRoad: 6.0, tankOffRoad: 3.5, tankSand: 2.5 };
+    // Zonas de posicionamento (casas, inclusivas). Alemães: dunas e praia do desembarque;
+    // americanos: a cidade, a oeste da Ocean Front (cottages, lojas da Broadway, delegacia).
+    const DEPLOY_ZONES = {
+        Germany: { x0: 26, x1: 34, y0: 1, y1: 22, label: 'Dunas e praia' },
+        Allies: { x0: 1, x1: 21, y0: 1, y1: 22, label: 'Cidade' }
+    };
+    function inDeployZone(side, x, y) {
+        const z = DEPLOY_ZONES[side === 'Allies' ? 'Allies' : 'Germany'];
+        return x >= z.x0 && x <= z.x1 && y >= z.y0 && y <= z.y1;
+    }
+    // Fração do dano de base que uma rajada causa em combate (o resto vira supressão).
+    const LETHALITY = 0.22;
+    const CANNON_RANGE = WEAPONS.tank.range / METERS_PER_TILE; // em casas, compatibilidade
+    const INF_RANGE = { rifle: WEAPONS.rifle.range / METERS_PER_TILE, mg: WEAPONS.mg.range / METERS_PER_TILE, pioneer: WEAPONS.pioneer.range / METERS_PER_TILE };
     const BLOCKS_LOS = new Set(['dune', 'shop', 'cottage', 'brick', 'interior', 'trees']);
 
     const MORALE_LABEL = {
@@ -198,11 +226,15 @@ const Campaign = (() => {
         return MORALE_LABEL[moraleState(unit)] || MORALE_LABEL.ok;
     }
 
+    // Fadiga na escala do CC: correr ~2,5 min seguidos esgota um grupo descansado;
+    // andar cansa devagar; parado recupera (~2 min para sair de "Cansado").
+    // running: true (correndo), 'walk' (andando), 'crawl' (rastejando) ou falso (parado).
+    const FATIGUE_RATE = { run: 0.007, crawl: 0.003, walk: 0.0012, rest: -0.004 };
     function applyFatigue(unit, running, dtSeconds) {
         const dt = Math.max(0, dtSeconds || 0);
         if (!unit || !unit.alive || unit.surrendered) return unit ? unit.fatigue : 0;
-        if (running) unit.fatigue = Math.min(1, unit.fatigue + 0.08 * dt);
-        else unit.fatigue = Math.max(0, unit.fatigue - 0.03 * dt);
+        const mode = running === true ? 'run' : running === 'walk' ? 'walk' : running === 'crawl' ? 'crawl' : running ? 'run' : 'rest';
+        unit.fatigue = Math.max(0, Math.min(1, (unit.fatigue || 0) + FATIGUE_RATE[mode] * dt));
         return unit.fatigue;
     }
 
@@ -211,7 +243,18 @@ const Campaign = (() => {
     }
 
     function decaySuppression(unit, dtSeconds) {
-        unit.suppression = Math.max(0, (unit.suppression || 0) - 18 * Math.max(0, dtSeconds || 0));
+        // supressão some devagar: fogo contínuo mantém o grupo de cabeça baixa
+        unit.suppression = Math.max(0, (unit.suppression || 0) - 6 * Math.max(0, dtSeconds || 0));
+    }
+
+    // Moral volta aos poucos quando o grupo não está sob fogo (o líder reorganiza os homens).
+    // Fica limitada pelas baixas: um grupo dizimado não volta a 100.
+    function recoverMorale(unit, dtSeconds, quietSeconds) {
+        if (!unit || !unit.alive || unit.surrendered) return unit ? unit.morale : 0;
+        if ((unit.suppression || 0) > 10 || (quietSeconds || 0) < 12) return unit.morale;
+        const cap = 45 + unit.health * 0.45 + (unit.exp || 0) * 10;
+        if (unit.morale < cap) unit.morale = Math.min(cap, unit.morale + (0.35 + (unit.exp || 0) * 0.4) * Math.max(0, dtSeconds || 0));
+        return unit.morale;
     }
 
     function applyHit(unit, damage, opts) {
@@ -222,7 +265,7 @@ const Campaign = (() => {
         const fatiguePen = (unit.fatigue || 0) * 0.2;
         const moraleLoss = (damage * 0.7) * (1 - expResist + fatiguePen);
         unit.morale = Math.max(0, unit.morale - moraleLoss);
-        applySuppression(unit, 20 + damage * 0.4);
+        applySuppression(unit, opts && opts.suppression != null ? opts.suppression : 20 + damage * 0.4);
         if (unit.health <= 0) {
             unit.alive = false;
             unit.health = 0;
@@ -259,6 +302,18 @@ const Campaign = (() => {
 
     function manhattan(a, b) {
         return Math.abs(a.x - b.x) + Math.abs(a.y - b.y);
+    }
+
+    // Distância real em metros entre dois grupos (usa a posição contínua px/py quando existe).
+    function distMeters(a, b) {
+        const ax = a.px != null ? a.px : a.x, ay = a.py != null ? a.py : a.y;
+        const bx = b.px != null ? b.px : b.x, by = b.py != null ? b.py : b.y;
+        return Math.hypot(ax - bx, ay - by) * METERS_PER_TILE;
+    }
+
+    function formatMeters(m) {
+        const v = Math.max(0, m || 0);
+        return (v < 100 ? Math.round(v) : Math.round(v / 5) * 5) + ' m';
     }
 
     function inBounds(map, x, y) {
@@ -310,11 +365,35 @@ const Campaign = (() => {
         return true;
     }
 
+    function weaponOf(unit) {
+        if (!unit) return WEAPONS.rifle;
+        return WEAPONS[unit.type] || WEAPONS.rifle;
+    }
+
+    // Alcance máximo em casas (compatibilidade) e em metros.
     function rangeOf(unit) {
-        if (unit.type === 'tank') return CANNON_RANGE;
-        if (unit.type === 'mg') return INF_RANGE.mg;
-        if (unit.type === 'pioneer') return INF_RANGE.pioneer;
-        return INF_RANGE.rifle;
+        return weaponOf(unit).range / METERS_PER_TILE;
+    }
+
+    function rangeMeters(unit) {
+        return weaponOf(unit).range;
+    }
+
+    function effectiveMeters(unit) {
+        return weaponOf(unit).effective;
+    }
+
+    // Queda de precisão com a distância: 1,25 à queima-roupa, 0,4 no alcance eficaz, mínimo 0,12.
+    function rangeFactor(unit, meters) {
+        const eff = effectiveMeters(unit);
+        return Math.max(0.12, Math.min(1.25, 1.25 - (meters / eff) * 0.85));
+    }
+
+    // Tempo entre rajadas: mira mais demorada a longa distância, e o cansaço atrasa.
+    function fireCooldown(unit, meters) {
+        const w = weaponOf(unit);
+        const far = Math.min(1.5, Math.max(0, (meters || 0) / w.effective));
+        return w.cooldown * (0.8 + 0.5 * far) * (1 + (unit.fatigue || 0) * 0.3);
     }
 
     function canShoot(map, shooter, target) {
@@ -322,8 +401,9 @@ const Campaign = (() => {
         if (shooter.surrendered || target.surrendered) return { ok: false, reason: 'Fora de combate.' };
         const look = moraleState(shooter);
         if (look === 'panic' || look === 'surrendered') return { ok: false, reason: 'O grupo não obedece.' };
-        const dist = manhattan(shooter, target);
-        if (dist > rangeOf(shooter)) return { ok: false, reason: 'Fora de alcance.' };
+        const dist = distMeters(shooter, target);
+        const max = rangeMeters(shooter);
+        if (dist > max) return { ok: false, reason: `Fora de alcance: alvo a ${formatMeters(dist)} (máx. ${formatMeters(max)}).`, dist };
         if (map && !hasLos(map, shooter.x, shooter.y, target.x, target.y)) {
             return { ok: false, reason: 'Sem linha de visão.' };
         }
@@ -337,7 +417,29 @@ const Campaign = (() => {
         return { ok: true, dist };
     }
 
-    function shotDamage(shooter, target, los) {
+    // opts (opcional): { meters, map } para a queda com a distância, cobertura do terreno,
+    // movimento do atirador/alvo e fadiga. Sem opts, vale o dano a curta distância.
+    function shotDamage(shooter, target, opts) {
+        const base = baseDamage(shooter, target);
+        if (!opts || typeof opts !== 'object') return base;
+        let f = 1;
+        if (opts.meters != null) f *= rangeFactor(shooter, opts.meters);
+        if (opts.map && !target.inside && target.type !== 'tank') {
+            const t = terrainAt(opts.map, target.x, target.y);
+            if (t === 'dune') f *= 0.65;
+            else if (t === 'trees') f *= 0.7;
+        }
+        if (shooter.dest) f *= 0.5;                          // atirar andando
+        if (target.dest && (target.order === 'run' || target.order === 'retreat')) f *= 1.15; // alvo correndo no aberto
+        f *= 1 - (shooter.fatigue || 0) * 0.35;              // cansaço tira a pontaria
+        if ((target.suppression || 0) >= 70) f *= 0.5;       // colado no chão: alvo difícil
+        // grupo que defende dentro de um edifício está fortificado (janelas, sacos de areia)
+        if (target.inside && (target.order === 'defend' || target.order === 'hide')) f *= 0.75;
+        // letalidade por rajada na escala de tempo real: tiroteios duram minutos, não segundos
+        return base * f * (shooter.type === 'tank' ? 1 : LETHALITY);
+    }
+
+    function baseDamage(shooter, target) {
         if (shooter.type === 'tank') {
             const cover = target.inside || target.order === 'hide' || target.order === 'defend' ? 0.55 : 1;
             // Granada de 75 mm: perigosa em campo aberto, mas 6 projéteis não resolvem a batalha sozinhos.
@@ -356,19 +458,38 @@ const Campaign = (() => {
         return dmg;
     }
 
-    function moveSpeed(unit) {
+    // Velocidade em m/s, na escala do Close Combat. terrain: tipo do terreno sob o grupo.
+    function moveSpeedMps(unit, terrain) {
         const look = moraleState(unit);
         if (look === 'surrendered' || !unit.alive) return 0;
-        if (look === 'pinned') return unit.order === 'retreat' ? 0.6 : 0;
-        if (look === 'panic') return 1.1;
-        // Ritmo de uma batalha de 15 minutos: ~1 casa = 10 m.
-        let spd = unit.type === 'tank' ? 0.6 : 0.42;
-        if (unit.order === 'run') spd *= 1.55;
-        if (unit.order === 'retreat') spd *= 1.25;
-        if (unit.order === 'hide') spd *= 0.7;
-        spd *= 1 - (unit.fatigue || 0) * 0.4;
-        if (look === 'shaken') spd *= 0.85;
-        return Math.max(0.4, spd);
+        if (unit.type === 'tank') {
+            let v = terrain === 'road' ? SPEED.tankRoad : (terrain === 'sand' || terrain === 'dune') ? SPEED.tankSand : SPEED.tankOffRoad;
+            if (unit.order === 'move') v *= 0.8; // avanço cauteloso
+            return v;
+        }
+        if (look === 'pinned') return unit.order === 'retreat' ? SPEED.crawl : 0;
+        if (look === 'panic') return SPEED.panic * (1 - (unit.fatigue || 0) * 0.4);
+        const fat = unit.fatigue || 0;
+        let v;
+        if (unit.order === 'run' || unit.order === 'retreat') {
+            v = SPEED.run * (1 - fat * 0.45);
+            // exaustos não conseguem mais correr de verdade
+            if (fat >= 0.85) v = Math.min(v, SPEED.walk * 1.2);
+        } else if (unit.order === 'hide' || (unit.suppression || 0) >= 40) {
+            v = SPEED.crawl * 1.5; // sob fogo ou de emboscada: rastejando
+        } else {
+            v = SPEED.walk * (1 - fat * 0.35);
+        }
+        if (look === 'shaken') v *= 0.85;
+        if (terrain === 'sand') v *= 0.85;
+        else if (terrain === 'dune') v *= 0.7;
+        else if (terrain === 'trees') v *= 0.8;
+        return Math.max(SPEED.crawl, v);
+    }
+
+    // Velocidade em casas por segundo (o que o motor usa para interpolar a posição).
+    function moveSpeed(unit, terrain) {
+        return moveSpeedMps(unit, terrain) / METERS_PER_TILE;
     }
 
     function serialize(state) {
@@ -590,6 +711,8 @@ const Campaign = (() => {
     }
 
     return {
+        DEPLOY_ZONES, inDeployZone, LETHALITY, recoverMorale, METERS_PER_TILE, WEAPONS, THROW_RANGE_M, CLOSE_RANGE_M, SPEED, FATIGUE_RATE, INF_RANGE,
+        distMeters, formatMeters, weaponOf, rangeMeters, effectiveMeters, rangeFactor, fireCooldown, moveSpeedMps,
         STORAGE_KEY, STORAGE_KEYS, TANK_SHELLS, CANNON_RANGE, MORALE_LABEL, BATTLE_SECONDS, SHERMAN_MISSION, SIDE_INFO,
         GERMAN_ROSTER, AMERICAN_ROSTER, CREWS,
         initialState, makeUnit, tankOf, unitById, sideOf, enemyOf, storageKey, shermanAvailable,
