@@ -126,7 +126,8 @@ test('LOS: dunas e edifícios bloqueiam; areia e estrada não', () => {
 });
 
 test('canShoot recusa canhão vazio e fora de alcance', () => {
-    const map = { width: 12, height: 3, terrain: Array.from({ length: 3 }, () => Array(12).fill('sand')) };
+    // escala CC: 10 m por casa; o canhão alcança 1000 m (100 casas)
+    const map = { width: 120, height: 3, terrain: Array.from({ length: 3 }, () => Array(120).fill('sand')) };
     const tank = Campaign.makeUnit(Campaign.GERMAN_ROSTER[0]);
     tank.x = 0; tank.y = 1;
     const tgt = Campaign.makeUnit(Campaign.AMERICAN_ROSTER[0]);
@@ -137,8 +138,10 @@ test('canShoot recusa canhão vazio e fora de alcance', () => {
     assert.equal(r.ok, false);
     assert.equal(r.empty, true);
     tank.shells = 6; tank.gunEmpty = false;
-    tgt.x = 11;
-    assert.equal(Campaign.canShoot(map, tank, tgt).ok, false);
+    tgt.x = 101;
+    const far = Campaign.canShoot(map, tank, tgt);
+    assert.equal(far.ok, false);
+    assert.match(far.reason, /1010 m/);
 });
 
 test('chefes nomeados estão no estado inicial', () => {

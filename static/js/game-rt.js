@@ -113,8 +113,10 @@ class SalisburyGame {
     placeUnits() {
         const spots = {
             elsbeth: [29, 12], reinhardt: [28, 10], voigt: [28, 14], kruger: [27, 12],
-            riley: [9, 9], pavone: [23, 12], miller: [9, 15]
+            riley: [9, 9], pavone: [20, 8], miller: [9, 15]
         };
+        // a IA americana alterna o posto avançado do Pavone (cottage norte ou sul), como no CC
+        if (this.side === 'Germany' && Math.random() < 0.5) spots.pavone = [20, 16];
         this.state.units.forEach(u => {
             const p = spots[u.id];
             if (p && u.present) { u.x = p[0]; u.y = p[1]; }
@@ -123,6 +125,8 @@ class SalisburyGame {
             u.home = { x: u.x, y: u.y };
             u.facing = u.side === 'Germany' ? Math.PI : 0;
             u.order = 'defend';
+            u.dest = null;
+            u.path = null;
         });
     }
 
@@ -137,12 +141,52 @@ class SalisburyGame {
         if (el) el.hidden = false;
     }
 
+    // Depois do briefing vem o posicionamento, como no Close Combat: o relógio fica parado
+    // e o jogador arruma os grupos na sua zona antes de iniciar a batalha.
     startMission() {
         const el = document.getElementById('briefingOverlay');
         if (el) el.hidden = true;
+        this.enterDeploy();
+    }
+
+    enterDeploy() {
+        this.phase = 'deploy';
+        this.paused = true;
+        this.elapsed = 0;
+        this.visible = new Set();
+        this._visInit = false;
+        this.currentAction = 'move';
+        this.highlightAction('move');
+        const z = Campaign.DEPLOY_ZONES[this.side];
+        this.centerOn(Math.round((z.x0 + z.x1) / 2), 12);
+        const mine = this.commandableTeams();
+        if (!this.selected || !this.mine(this.selected)) this.selected = mine.find(u => u.type !== 'tank') || mine[0] || null;
+        const banner = document.getElementById('deployBanner');
+        if (banner) banner.hidden = false;
+        this.log('QG', 'Posicionamento: arraste os grupos dentro da zona sombreada. Enter inicia a batalha.', 'yellow');
+        this.notify('Posicione as tropas na zona sombreada e clique em Iniciar batalha.');
+        this.refreshHud();
+    }
+
+    startBattle() {
+        if (this.phase !== 'deploy') return;
+        const banner = document.getElementById('deployBanner');
+        if (banner) banner.hidden = true;
+        this.closeActionMenu();
+        this.state.units.forEach(u => {
+            if (!u.present) return;
+            u.home = { x: u.x, y: u.y };
+            u.dest = null;
+            u.path = null;
+        });
         this.phase = 'battle';
         this.paused = false;
         this.elapsed = 0;
+        const pauseBtn = document.getElementById('pauseBtn');
+        if (pauseBtn) pauseBtn.textContent = 'Pausar';
+        this.computeVisibility();
+        this._visInit = true;
+        this.notify('Batalha iniciada — 15 minutos no relógio.');
         if (this.side === 'Germany') {
             this.log('Kampfgruppe', 'Missão 1 — Ocean Front. Avançar da areia.', 'yellow');
             this.log('Elsbeth', `Canhão: ${Campaign.TANK_SHELLS} projéteis. Sem desperdício.`, 'white');
@@ -174,8 +218,11 @@ class SalisburyGame {
         this.fieldUnits().forEach(u => {
             if (!u.alive) return;
             Campaign.decaySuppression(u, dt);
+            Campaign.recoverMorale(u, dt, this.elapsed - (u.lastHitAt != null ? u.lastHitAt : -99));
             const running = u.order === 'run' || u.order === 'retreat';
-            Campaign.applyFatigue(u, running && u.dest, dt);
+            const moving = !!u.dest && Campaign.moveSpeedMps(u, null) > 0;
+            const crawling = moving && !running && (u.order === 'hide' || (u.suppression || 0) >= 40);
+            Campaign.applyFatigue(u, moving ? (running ? true : crawling ? 'crawl' : 'walk') : false, dt);
             if (u.cooldown > 0) u.cooldown -= dt;
             this.stepMove(u, dt);
             u.inside = this.isInside(u);
@@ -215,6 +262,7 @@ class SalisburyGame {
 
     seen(u) {
         if (this.mine(u)) return true;
+        if (this.phase === 'deploy') return false; // no posicionamento o inimigo não aparece
         if (this.phase === 'debrief' || this.phase === 'mission2' || this.phase === 'select') return true;
         return this.visible.has(u.id);
     }
@@ -224,43 +272,140 @@ class SalisburyGame {
         return t === 'shop' || t === 'cottage' || t === 'brick' || t === 'interior';
     }
 
-    stepMove(u, dt) {
-        const look = Campaign.moraleState(u);
-        if (!u.dest || u.surrendered) return;
-        if (look === 'pinned' && u.order !== 'retreat') return;
-        const spd = Campaign.moveSpeed(u);
-        const tx = u.dest.x, ty = u.dest.y;
-        const dx = tx - u.px, dy = ty - u.py;
-        const dist = Math.hypot(dx, dy);
-        if (dist < 0.08) {
-            u.px = tx; u.py = ty; u.x = tx; u.y = ty;
-            u.dest = null;
-            if (u.order === 'move' || u.order === 'run') u.order = 'defend';
-            this.tryCapture(u);
-            return;
-        }
-        const step = spd * dt;
-        const nx = u.px + (dx / dist) * Math.min(step, dist);
-        const ny = u.py + (dy / dist) * Math.min(step, dist);
-        const ix = Math.round(nx), iy = Math.round(ny);
-        if (!this.map.passable(u, ix, iy) && (ix !== u.x || iy !== u.y)) {
-            if (this.map.passable(u, u.x, iy)) { u.py = ny; u.y = iy; }
-            else if (this.map.passable(u, ix, u.y)) { u.px = nx; u.x = ix; }
-            else { u.dest = null; }
-            return;
-        }
-        const occ = this.unitAt(ix, iy);
-        if (occ && occ !== u && occ.alive && !occ.surrendered) {
-            if (u.dest && this.elapsed - (u._blockMsg || -99) > 6) {
-                u._blockMsg = this.elapsed;
-                this.log(this.teamName(u), 'Caminho bloqueado — outro grupo está na frente.', 'orange');
+    // Custo de cada casa para o caminho: o tanque prefere estrada; a infantaria evita areia fofa.
+    tileCost(u, x, y) {
+        const t = Campaign.terrainAt(this.map, x, y);
+        if (u.type === 'tank') return t === 'road' ? 1 : (t === 'sand' || t === 'dune') ? 2.4 : 1.7;
+        return t === 'dune' ? 1.4 : t === 'trees' ? 1.25 : t === 'sand' ? 1.15 : 1;
+    }
+
+    // A* em 8 direções (sem cortar quina de obstáculo) e depois "puxa o barbante" para
+    // o grupo andar em linhas retas contínuas, não de casa em casa.
+    planPath(u, dest) {
+        const W = this.map.width, H = this.map.height;
+        const sx = u.x, sy = u.y, gx = dest.x, gy = dest.y;
+        if (!this.map.passable(u, gx, gy)) return null;
+        if (sx === gx && sy === gy) return [{ x: gx, y: gy }];
+        const idx = (x, y) => y * W + x;
+        const g = new Float64Array(W * H).fill(Infinity);
+        const from = new Int32Array(W * H).fill(-1);
+        const closed = new Uint8Array(W * H);
+        const open = [];
+        const h = (x, y) => Math.hypot(x - gx, y - gy);
+        g[idx(sx, sy)] = 0;
+        open.push({ x: sx, y: sy, f: h(sx, sy) });
+        const dirs = [[1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [1, -1], [-1, 1], [-1, -1]];
+        let found = false, guard = 0;
+        while (open.length && guard++ < 4000) {
+            let bi = 0;
+            for (let i = 1; i < open.length; i++) if (open[i].f < open[bi].f) bi = i;
+            const cur = open.splice(bi, 1)[0];
+            const ci = idx(cur.x, cur.y);
+            if (closed[ci]) continue;
+            closed[ci] = 1;
+            if (cur.x === gx && cur.y === gy) { found = true; break; }
+            for (const [dx, dy] of dirs) {
+                const nx = cur.x + dx, ny = cur.y + dy;
+                if (nx < 0 || ny < 0 || nx >= W || ny >= H) continue;
+                if (!this.map.passable(u, nx, ny)) continue;
+                if (dx && dy && (!this.map.passable(u, cur.x + dx, cur.y) || !this.map.passable(u, cur.x, cur.y + dy))) continue;
+                const ni = idx(nx, ny);
+                if (closed[ni]) continue;
+                const step = (dx && dy ? Math.SQRT2 : 1) * this.tileCost(u, nx, ny);
+                const ng = g[ci] + step;
+                if (ng < g[ni]) {
+                    g[ni] = ng;
+                    from[ni] = ci;
+                    open.push({ x: nx, y: ny, f: ng + h(nx, ny) });
+                }
             }
-            u.dest = null;
-            return;
         }
-        u.facing = Math.atan2(dy, dx);
-        u.px = nx; u.py = ny;
-        u.x = ix; u.y = iy;
+        if (!found) return null;
+        const cells = [];
+        for (let i = idx(gx, gy); i !== -1 && i !== idx(sx, sy); i = from[i]) cells.unshift({ x: i % W, y: Math.floor(i / W) });
+        // suaviza: pula pontos intermediários quando o trecho reto é transitável
+        const out = [];
+        let ax = u.px, ay = u.py, k = 0;
+        while (k < cells.length) {
+            let far = k;
+            for (let j = cells.length - 1; j > k; j--) {
+                if (this.segmentClear(u, ax, ay, cells[j].x, cells[j].y)) { far = j; break; }
+            }
+            out.push(cells[far]);
+            ax = cells[far].x; ay = cells[far].y;
+            k = far + 1;
+        }
+        return out;
+    }
+
+    segmentClear(u, x0, y0, x1, y1) {
+        const d = Math.hypot(x1 - x0, y1 - y0);
+        const n = Math.max(1, Math.ceil(d / 0.2));
+        let lastCost = null;
+        for (let i = 0; i <= n; i++) {
+            const x = Math.round(x0 + (x1 - x0) * i / n), y = Math.round(y0 + (y1 - y0) * i / n);
+            if (!this.map.passable(u, x, y)) return false;
+            // o tanque não larga a estrada para cortar caminho pela areia
+            if (u.type === 'tank') {
+                const c = this.tileCost(u, x, y);
+                if (lastCost === 1 && c > 1 && i < n) return false;
+                lastCost = c;
+            }
+        }
+        return true;
+    }
+
+    // Movimento contínuo em metros por segundo (escala do Close Combat), seguindo o caminho.
+    stepMove(u, dt) {
+        if (!u.dest || u.surrendered) return;
+        const look = Campaign.moraleState(u);
+        if (look === 'pinned' && u.order !== 'retreat') return;
+        const key = u.dest.x + ',' + u.dest.y;
+        if (!u.path || u._pathKey !== key) {
+            u._pathKey = key;
+            u.path = this.planPath(u, u.dest);
+            if (!u.path) {
+                if (this.mine(u)) this.notify('Sem caminho até lá.');
+                u.dest = null;
+                if (u.order === 'move' || u.order === 'run') u.order = 'defend';
+                return;
+            }
+        }
+        const terr = Campaign.terrainAt(this.map, u.x, u.y);
+        let remaining = Campaign.moveSpeed(u, terr) * dt;
+        let guard = 0;
+        while (remaining > 1e-6 && u.path.length && guard++ < 8) {
+            const wp = u.path[0];
+            if (u.path.length === 1) {
+                // destino ocupado por outro grupo: para na casa livre mais próxima
+                const occ = this.unitAt(wp.x, wp.y);
+                if (occ && occ !== u && Math.hypot(wp.x - u.px, wp.y - u.py) < 1.6) {
+                    const alt = this.findOpenTile(u, wp.x, wp.y, 2);
+                    if (alt && (alt.x !== wp.x || alt.y !== wp.y)) {
+                        if (this.mine(u) && this.elapsed - (u._blockMsg || -99) > 6) {
+                            u._blockMsg = this.elapsed;
+                            this.log(this.teamName(u), 'Destino ocupado — parando ao lado.', 'orange');
+                        }
+                        u.dest = alt;
+                        u._pathKey = alt.x + ',' + alt.y;
+                        u.path = [alt];
+                        continue;
+                    }
+                    u.path = [];
+                    break;
+                }
+            }
+            const dx = wp.x - u.px, dy = wp.y - u.py, d = Math.hypot(dx, dy);
+            if (d > 1e-6) u.facing = Math.atan2(dy, dx);
+            if (d <= remaining) { u.px = wp.x; u.py = wp.y; remaining -= d; u.path.shift(); }
+            else { u.px += dx / d * remaining; u.py += dy / d * remaining; remaining = 0; }
+        }
+        u.x = Math.round(u.px); u.y = Math.round(u.py);
+        if (!u.path.length) {
+            u.dest = null;
+            u.path = null;
+            if (u.order === 'move' || u.order === 'run') u.order = 'defend';
+        }
         this.tryCapture(u);
     }
 
@@ -292,7 +437,7 @@ class SalisburyGame {
         this._aiAcc = 0;
         this.state.units.filter(u => u.side === this.enemy && u.present && u.alive && !u.surrendered).forEach(u => {
             const enemy = this.nearestEnemy(u);
-            const near = enemy && Campaign.manhattan(u, enemy) <= 2;
+            const near = enemy && Campaign.distMeters(u, enemy) <= Campaign.CLOSE_RANGE_M;
             Campaign.checkSurrender(u, { enemyWithin2: near });
             if (u.surrendered) {
                 this.log(this.teamName(u), 'Rendeu-se!', 'red');
@@ -317,28 +462,52 @@ class SalisburyGame {
         this.autoFire();
     }
 
-    // Como no CC1: os grupos do jogador respondem ao fogo sozinhos.
+    // Pode abrir fogo por conta própria? Só dentro do alcance eficaz (o máximo fica para ordens).
+    canEngage(u, enemy) {
+        if (!enemy) return false;
+        const chk = Campaign.canShoot(this.map, u, enemy);
+        return chk.ok && chk.dist <= Campaign.effectiveMeters(u);
+    }
+
+    // Como no CC: os grupos do jogador respondem ao fogo sozinhos, priorizam quem atirou neles
+    // e, sob fogo pesado no aberto, procuram a cobertura mais próxima.
     // O canhão do tanque nunca dispara sem ordem — cada granada é decisão do jogador.
     autoFire() {
         this.state.units.filter(u => this.mine(u) && u.present && u.alive && !u.surrendered && u.type !== 'tank').forEach(u => {
-            if (u.cooldown > 0 || u.order === 'run' || u.order === 'retreat') return;
             const look = Campaign.moraleState(u);
-            if (look === 'panic' || look === 'pinned') return;
-            const enemy = this.nearestEnemy(u);
+            if (look === 'panic') return;
+            if (!u.dest && !u.inside && (u.suppression || 0) >= 45 && (u.order === 'defend' || u.order === 'hide')
+                && this.elapsed - (u._coverSeek || -99) > 20) {
+                u._coverSeek = this.elapsed;
+                const t = Campaign.terrainAt(this.map, u.x, u.y);
+                if (!['dune', 'trees'].includes(t)) {
+                    const cover = this.nearestCover(u, 3);
+                    if (cover) {
+                        u.order = 'move';
+                        u.dest = cover;
+                        this.log(this.teamName(u), 'Sob fogo — buscando cobertura!', 'orange');
+                        return;
+                    }
+                }
+            }
+            if (look === 'pinned') return;
+            if (u.cooldown > 0 || u.order === 'run' || u.order === 'retreat') return;
+            const att = u.lastAttacker && this.state.units.find(o => o.id === u.lastAttacker);
+            const enemy = att && this.elapsed - (u.lastHitAt || -99) < 20 && this.canEngage(u, att) ? att : this.nearestEnemy(u);
             if (!enemy) return;
-            if (u.order === 'hide' && Campaign.manhattan(u, enemy) > 3) return;
-            if (Campaign.canShoot(this.map, u, enemy).ok) this.resolveShot(u, enemy);
+            // emboscada: segura o fogo até o inimigo chegar a 60 m (ou abrir fogo contra ela)
+            if (u.order === 'hide' && Campaign.distMeters(u, enemy) > 60 && this.elapsed - (u.lastHitAt || -99) > 3) return;
+            if (this.canEngage(u, enemy)) this.resolveShot(u, enemy);
         });
     }
 
     defenderAi(u, enemy) {
-        if (enemy && Campaign.canShoot(this.map, u, enemy).ok && u.cooldown <= 0) {
+        if (enemy && this.canEngage(u, enemy) && u.cooldown <= 0) {
             this.resolveShot(u, enemy);
             if (!u.dest) u.order = 'defend';
             return;
         }
-        const range = Campaign.rangeOf(u);
-        const close = enemy && Campaign.manhattan(u, enemy) <= range + 3;
+        const close = enemy && Campaign.distMeters(u, enemy) <= Campaign.effectiveMeters(u) + 50;
         // procura um teto ou uma mata vizinha quando o inimigo se aproxima
         if (close && !u.dest && !u.inside) {
             const cover = this.nearestCover(u, 4);
@@ -386,7 +555,7 @@ class SalisburyGame {
 
     // Ataque em lanços: avança alguns metros, para, observa e atira; nunca corre direto ao objetivo.
     attackerAi(u, enemy) {
-        const canFire = enemy && Campaign.canShoot(this.map, u, enemy).ok;
+        const canFire = enemy && (u.type === 'tank' ? Campaign.canShoot(this.map, u, enemy).ok : this.canEngage(u, enemy));
         if (canFire && u.type !== 'tank' && u.dest && !u._stoppedFor) {
             // contato: o grupo para e responde ao fogo antes de seguir
             u.dest = null;
@@ -397,7 +566,7 @@ class SalisburyGame {
         if (canFire && u.cooldown <= 0) {
             if (u.type === 'tank') {
                 // a IA também poupa granadas: só depois de 30 s, a curta distância, uma a cada 40 s
-                if (Campaign.manhattan(u, enemy) <= 6 && this.elapsed >= 30 && this.elapsed - this.lastAiCannon >= 40) {
+                if (Campaign.distMeters(u, enemy) <= 300 && this.elapsed >= 30 && this.elapsed - this.lastAiCannon >= 40) {
                     this.lastAiCannon = this.elapsed;
                     this.resolveShot(u, enemy);
                     return;
@@ -447,11 +616,11 @@ class SalisburyGame {
     }
 
     nearestEnemy(u) {
-        let best = null, bestD = 99;
+        let best = null, bestD = Infinity;
         this.fieldUnits().forEach(o => {
             if (o.side === u.side || !o.alive || o.surrendered) return;
             if (!Campaign.hasLos(this.map, u.x, u.y, o.x, o.y)) return;
-            const d = Campaign.manhattan(u, o);
+            const d = Campaign.distMeters(u, o);
             if (d < bestD) { bestD = d; best = o; }
         });
         return best;
@@ -480,15 +649,23 @@ class SalisburyGame {
             emptyNote = r.empty;
             this.log(who, `Canhão ${r.shells + 1} → ${r.shells}${r.empty ? ' — CANHÃO VAZIO.' : ' projéteis.'}`, r.empty ? 'red' : 'white');
         } else {
-            shooter.ammo = Math.max(0, (shooter.ammo || 0) - 3);
+            // munição por rajada: ~200 rajadas de fuzil e ~285 de metralhadora para os 15 minutos
+            shooter.ammo = Math.max(0, (shooter.ammo || 0) - (shooter.type === 'mg' ? 0.35 : 0.5));
         }
-        const dmg = Campaign.shotDamage(shooter, target);
-        const near = Campaign.manhattan(shooter, target) <= 2;
-        const res = Campaign.applyHit(target, dmg, { enemyWithin2: near });
+        const meters = chk.dist != null ? chk.dist : Campaign.distMeters(shooter, target);
+        // dano esperado (distância, cobertura, movimento, fadiga) com variação de rajada a rajada
+        const dmg = Campaign.shotDamage(shooter, target, { meters, map: this.map }) * (0.6 + Math.random() * 0.8);
+        const w = Campaign.weaponOf(shooter);
+        // supressão: mesmo errando, o fogo faz o alvo baixar a cabeça (menos a longa distância)
+        const supp = w.suppress * (0.45 + 0.55 * Campaign.rangeFactor(shooter, meters) / 1.25) * (target.inside ? 0.7 : 1) + dmg * 0.4;
+        const near = meters <= Campaign.CLOSE_RANGE_M;
+        target.lastAttacker = shooter.id;
+        target.lastHitAt = this.elapsed;
+        const res = Campaign.applyHit(target, dmg, { enemyWithin2: near, suppression: supp });
         this.addEffect('muzzle', { x: shooter.x, y: shooter.y, life: 18 });
         this.addEffect('tracer', { x0: shooter.x, y0: shooter.y, x1: target.x, y1: target.y, side: shooter.side, life: 36 });
         shooter.facing = Math.atan2(target.y - shooter.y, target.x - shooter.x);
-        shooter.cooldown = shooter.type === 'tank' ? 2.6 : 4.2;
+        shooter.cooldown = Campaign.fireCooldown(shooter, meters);
         if (shooter.type === 'tank') {
             // granada: cratera nova no terreno e fumaça
             const ts = this.tileSize;
@@ -506,7 +683,7 @@ class SalisburyGame {
             this.addEffect('hit', { x: target.x, y: target.y, life: 12 });
             if (shooter.type !== 'tank' && this.elapsed - (shooter._shotMsg || -99) > 7) {
                 shooter._shotMsg = this.elapsed;
-                this.log(who, dmg < 6 ? `Disparou contra ${tgt} e errou.` : `Disparou contra ${tgt} e acertou.`, 'green');
+                this.log(who, dmg < 2 ? `Disparou contra ${tgt} a ${Campaign.formatMeters(meters)} e errou.` : `Disparou contra ${tgt} a ${Campaign.formatMeters(meters)} e acertou.`, 'green');
             }
             if (res.surrendered) this.log(tgt, 'Rendeu-se sob o fogo!', 'red');
             else if ((target.suppression || 0) >= 40 && this.elapsed - (target._coverMsg || -99) > 8) {
@@ -666,6 +843,7 @@ class SalisburyGame {
         }
         const silent = opts && opts.silent;
         const u = this.selected;
+        if (this.phase === 'deploy') return this.setDeployStance(action);
         if (u && this.phase === 'battle' && !this.gameOver) {
             const av = Campaign.orderAvailability(u, this.map, action);
             if (!av.ok) {
@@ -691,6 +869,48 @@ class SalisburyGame {
         return true;
     }
 
+    // Posicionamento: só a postura inicial (Defender ou Emboscar) vale aqui.
+    setDeployStance(action) {
+        const u = this.selected;
+        if (action !== 'defend' && action !== 'hide') {
+            this.notify('No posicionamento só dá para escolher Defender ou Emboscar. Arraste os grupos para posicioná-los.');
+            return false;
+        }
+        if (!u || !this.mine(u) || !u.present) { this.notify('Selecione um dos seus grupos.'); return false; }
+        const av = Campaign.orderAvailability(u, this.map, action);
+        if (!av.ok) { this.notify(av.reason); return false; }
+        u.order = action;
+        this.highlightAction(action);
+        this.notify(`${this.teamName(u)}: começa em ${Campaign.ORDER_LABELS[action]}.`);
+        this.refreshHud();
+        return true;
+    }
+
+    // Coloca um grupo numa casa da zona de posicionamento (clique ou arrasto).
+    deployPlace(u, x, y) {
+        if (this.phase !== 'deploy' || !u || !this.mine(u) || !u.present) return false;
+        if (!Campaign.inBounds(this.map, x, y)) { this.notify('Fora do mapa.'); return false; }
+        if (!Campaign.inDeployZone(this.side, x, y)) { this.notify('Fora da zona de posicionamento.'); return false; }
+        if (!this.map.passable(u, x, y)) {
+            this.notify(u.type === 'tank' ? 'O tanque não entra aí.' : 'Terreno intransitável.');
+            return false;
+        }
+        const occ = this.unitAt(x, y);
+        if (occ && occ !== u) { this.notify('Posição ocupada.'); return false; }
+        u.x = x; u.y = y; u.px = x; u.py = y;
+        u.home = { x, y };
+        u.dest = null; u.path = null;
+        u.facing = this.side === 'Germany' ? Math.PI : 0;
+        if (u.order === 'hide' && !Campaign.orderAvailability(u, this.map, 'hide').ok) {
+            u.order = 'defend';
+            this.notify(`${this.teamName(u)} posicionado — sem cobertura ali, fica em Defender.`);
+        } else {
+            this.notify(`${this.teamName(u)} posicionado.`);
+        }
+        this.refreshHud();
+        return true;
+    }
+
     cancelOrder() {
         const u = this.selected;
         this.closeActionMenu();
@@ -706,9 +926,9 @@ class SalisburyGame {
     }
 
     issueRetreat(u) {
-        const back = u.side === 'Germany' ? 2 : -2;
+        const back = u.side === 'Germany' ? 5 : -5; // recua uns 50 m
         const rx = Math.max(0, Math.min(this.map.width - 1, u.x + back));
-        const dest = this.findOpenTile(u, rx, u.y, 2) || this.pickDest(u, rx, u.y);
+        const dest = this.findOpenTile(u, rx, u.y, 3) || this.pickDest(u, rx, u.y);
         if (!dest) { this.notify('Recuo bloqueado.'); return false; }
         u.order = 'retreat';
         u.dest = dest;
@@ -734,7 +954,8 @@ class SalisburyGame {
         if (!av.ok) { this.notify(av.reason); return false; }
         u.order = act === 'run' ? 'run' : 'move';
         u.dest = { x: tx, y: ty };
-        this.confirmOrder(u, u.order);
+        u.path = null;
+        this.confirmOrder(u, u.order, '(' + Campaign.formatMeters(Campaign.distMeters(u, u.dest)) + ')');
         this.addOrderLine(u.x, u.y, tx, ty);
         this.refreshHud();
         return true;
@@ -744,7 +965,8 @@ class SalisburyGame {
         const av = Campaign.orderAvailability(u, this.map, 'smoke');
         if (!av.ok) { this.notify(av.reason); return false; }
         if (!Campaign.inBounds(this.map, tx, ty)) { this.notify('Fora do mapa.'); return false; }
-        if (Campaign.manhattan(u, { x: tx, y: ty }) > 3) { this.notify('A fumaça só alcança até 3 casas.'); return false; }
+        const sm = Campaign.distMeters(u, { x: tx, y: ty });
+        if (sm > Campaign.THROW_RANGE_M) { this.notify(`A granada de fumaça só alcança ${Campaign.THROW_RANGE_M} m (ponto a ${Campaign.formatMeters(sm)}).`); return false; }
         u.smoke = Math.max(0, (u.smoke || 0) - 1);
         const cloud = { x: tx, y: ty, until: this.elapsed + 22, seed: Math.floor(this.elapsed * 10) };
         this.smokes.push(cloud);
@@ -759,6 +981,7 @@ class SalisburyGame {
     }
 
     handleClick(tx, ty) {
+        if (this.phase === 'deploy') { this.handleDeployClick(tx, ty); return; }
         if (this.phase !== 'battle' || this.gameOver) return;
         // ordens valem na pausa (como no CC1); só o relógio para
         if (this._ignoreNextClick) { this._ignoreNextClick = false; return; }
@@ -796,7 +1019,7 @@ class SalisburyGame {
             }
             const av = Campaign.orderAvailability(u, this.map, 'shoot');
             if (!av.ok) { this.notify(av.reason); return; }
-            this.resolveShot(u, clicked);
+            if (this.resolveShot(u, clicked)) this.notify(`Fogo em ${this.teamName(clicked)} — alvo a ${Campaign.formatMeters(Campaign.distMeters(u, clicked))}.`);
             return;
         }
         if (act === 'smoke') {
@@ -812,6 +1035,18 @@ class SalisburyGame {
             return;
         }
         this.issueMove(u, tx, ty, act);
+    }
+
+    handleDeployClick(tx, ty) {
+        if (this._ignoreNextClick) { this._ignoreNextClick = false; return; }
+        const clicked = Campaign.inBounds(this.map, tx, ty) ? this.unitAt(tx, ty) : null;
+        if (clicked && this.mine(clicked)) {
+            this.selected = clicked;
+            this.refreshHud();
+            return;
+        }
+        if (!this.selected || !this.mine(this.selected)) { this.notify('Selecione um dos seus grupos.'); return; }
+        this.deployPlace(this.selected, tx, ty);
     }
 
     pickDest(u, x, y) {
@@ -866,16 +1101,31 @@ class SalisburyGame {
         this.canvas.addEventListener('mousedown', (e) => {
             isDragging = true; this.dragMoved = false;
             lastX = startX = e.clientX; lastY = startY = e.clientY;
+            this._dragUnit = null;
+            if (this.phase === 'deploy' && e.button === 0) {
+                const t = this.tileFromEvent(e);
+                const u = t && Campaign.inBounds(this.map, t.x, t.y) ? this.unitAt(t.x, t.y) : null;
+                if (u && this.mine(u)) { this._dragUnit = u; this.selected = u; this.refreshHud(); }
+            }
         });
         window.addEventListener('mousemove', (e) => {
             if (!isDragging) return;
             if (Math.abs(e.clientX - startX) + Math.abs(e.clientY - startY) > 4) this.dragMoved = true;
+            if (this._dragUnit) return; // arrastando um grupo: a câmera fica parada
             this.viewportX = Math.max(0, this.viewportX - (e.clientX - lastX));
             this.viewportY = Math.max(0, this.viewportY - (e.clientY - lastY));
             this.constrainViewport();
             lastX = e.clientX; lastY = e.clientY;
         });
-        window.addEventListener('mouseup', () => { isDragging = false; });
+        window.addEventListener('mouseup', (e) => {
+            isDragging = false;
+            const du = this._dragUnit;
+            this._dragUnit = null;
+            if (du && this.dragMoved && this.phase === 'deploy') {
+                const t = this.tileFromEvent(e);
+                if (t) this.deployPlace(du, t.x, t.y);
+            }
+        });
         this.canvas.addEventListener('click', (e) => {
             if (this.dragMoved) { this.dragMoved = false; return; }
             if (this.closeActionMenu(e)) return;
@@ -928,6 +1178,8 @@ class SalisburyGame {
         });
         const start = document.getElementById('startMission');
         if (start) start.addEventListener('click', () => this.startMission());
+        const go = document.getElementById('startBattle');
+        if (go) go.addEventListener('click', () => this.startBattle());
         const pauseBtn = document.getElementById('pauseBtn');
         if (pauseBtn) pauseBtn.addEventListener('click', () => this.togglePause());
         const endBtn = document.getElementById('endTurn');
@@ -982,12 +1234,18 @@ class SalisburyGame {
             else if (this.phase === 'battle' && !this.gameOver) this.cancelOrder();
             return;
         }
-        if (e.code === 'Space') {
+        if ((e.code === 'Enter' || e.code === 'NumpadEnter') && this.phase === 'deploy' && !this.overlayOpen()) {
             e.preventDefault();
-            this.togglePause();
+            this.startBattle();
             return;
         }
-        if (this.overlayOpen() || this.phase !== 'battle' || this.gameOver) return;
+        if (e.code === 'Space') {
+            e.preventDefault();
+            if (this.phase === 'deploy') this.notify('O relógio está parado: posicione as tropas e clique em Iniciar batalha (Enter).');
+            else this.togglePause();
+            return;
+        }
+        if (this.overlayOpen() || (this.phase !== 'battle' && this.phase !== 'deploy') || this.gameOver) return;
         const map = {
             KeyM: 'move', KeyC: 'run', KeyD: 'defend', KeyF: 'shoot', KeyE: 'hide', KeyR: 'retreat',
             KeyS: 'smoke'
@@ -1020,7 +1278,7 @@ class SalisburyGame {
     }
 
     handleRightClick(tile, e) {
-        if (this.phase !== 'battle' || this.gameOver) return;
+        if ((this.phase !== 'battle' && this.phase !== 'deploy') || this.gameOver) return;
         if (!tile || !Campaign.inBounds(this.map, tile.x, tile.y)) {
             this.closeActionMenu();
             return;
@@ -1061,14 +1319,15 @@ class SalisburyGame {
         if (!el || !u) return;
         this._menuTile = tile || null;
         // Fumaça só aparece para pioneiros (ou quem ainda tiver granada); senão some do menu
-        const shown = ['move', 'run', 'hide', 'defend', 'shoot']
+        const deploy = this.phase === 'deploy';
+        const shown = deploy ? ['defend', 'hide'] : ['move', 'run', 'hide', 'defend', 'shoot']
             .concat(u.type === 'pioneer' || (u.smoke || 0) > 0 ? ['smoke'] : [])
             .concat(['retreat', 'cancel']);
         const keys = { move: 'M', run: 'C', hide: 'E', defend: 'D', shoot: 'F', smoke: 'S', retreat: 'R', cancel: 'Esc' };
         el.innerHTML = '';
         const title = document.createElement('div');
         title.className = 'ctx-title';
-        title.textContent = this.teamName(u);
+        title.textContent = this.teamName(u) + (deploy ? ' · postura inicial' : '');
         el.appendChild(title);
         shown.forEach(act => {
             const av = Campaign.orderAvailability(u, this.map, act);
@@ -1089,7 +1348,8 @@ class SalisburyGame {
                 btn.addEventListener('click', (ev) => {
                     ev.stopPropagation();
                     this.closeActionMenu();
-                    if (act === 'cancel') this.cancelOrder();
+                    if (deploy) this.setDeployStance(act);
+                    else if (act === 'cancel') this.cancelOrder();
                     else if ((act === 'move' || act === 'run') && this._menuTile) {
                         this.currentAction = act;
                         this.highlightAction(act);
@@ -1121,6 +1381,7 @@ class SalisburyGame {
 
     scrollCamera(dt) {
         if (this.phase === 'select' || this.phase === 'briefing') return;
+        if (this._dragUnit) return;
         const speed = 420 * (dt || 0.016);
         let dx = 0, dy = 0;
         if (this.keys.has('ArrowLeft')) dx -= 1;
@@ -1170,6 +1431,7 @@ class SalisburyGame {
         ctx.translate(-Math.round(this.viewportX), -Math.round(this.viewportY));
         ctx.scale(this.zoomLevel, this.zoomLevel);
         this.map.draw(ctx, this.openRooms());
+        if (this.phase === 'deploy') this.drawDeployZone(ctx);
         this.orderLines.forEach(l => {
             if (typeof Sprites !== 'undefined') Sprites.drawOrderLine(ctx, l, this.tileSize);
         });
@@ -1202,6 +1464,46 @@ class SalisburyGame {
         this.refreshHudSoft();
     }
 
+    drawDeployZone(ctx) {
+        const ts = this.tileSize, z = Campaign.DEPLOY_ZONES[this.side];
+        const x = z.x0 * ts, y = z.y0 * ts, w = (z.x1 - z.x0 + 1) * ts, h = (z.y1 - z.y0 + 1) * ts;
+        const col = this.side === 'Germany' ? '90,140,255' : '80,220,90';
+        ctx.fillStyle = 'rgba(' + col + ',0.24)';
+        ctx.fillRect(x, y, w, h);
+        // borda tracejada em pixels, no estilo do CC
+        ctx.fillStyle = 'rgba(' + col + ',0.95)';
+        for (let k = 0; k < w; k += 8) { ctx.fillRect(x + k, y, 5, 2); ctx.fillRect(x + k, y + h - 2, 5, 2); }
+        for (let k = 0; k < h; k += 8) { ctx.fillRect(x, y + k, 2, 5); ctx.fillRect(x + w - 2, y + k, 2, 5); }
+        ctx.font = 'bold 11px Tahoma, sans-serif';
+        ctx.textBaseline = 'top';
+        const label = 'ZONA DE POSICIONAMENTO — ' + z.label.toUpperCase();
+        ctx.fillStyle = '#000'; ctx.fillText(label, x + 9, y + 7);
+        ctx.fillStyle = '#f4f4ec'; ctx.fillText(label, x + 8, y + 6);
+        // casa sob o cursor: verde se aceita, vermelha se fora da zona
+        const u = this.selected;
+        if (this.hover && u && this.mine(u)) {
+            const hx = this.hover.x, hy = this.hover.y;
+            const occ = this.unitAt(hx, hy);
+            const ok = Campaign.inDeployZone(this.side, hx, hy) && this.map.passable(u, hx, hy) && (!occ || occ === u);
+            ctx.strokeStyle = ok ? '#3cdc3c' : '#e62014';
+            ctx.lineWidth = 2;
+            ctx.strokeRect(hx * ts + 2, hy * ts + 2, ts - 4, ts - 4);
+        }
+    }
+
+    // rótulo de distância no mapa (contorno preto, como o texto do CC)
+    drawMeterLabel(ctx, tx, ty, text, color) {
+        const ts = this.tileSize;
+        ctx.font = 'bold 10px Tahoma, sans-serif';
+        ctx.textBaseline = 'top';
+        const x = Math.round(tx * ts + ts / 2 + 9), y = Math.round(ty * ts + ts / 2 + 6);
+        const w = ctx.measureText(text).width;
+        ctx.fillStyle = 'rgba(0,0,0,0.65)';
+        ctx.fillRect(x - 2, y - 1, w + 4, 12);
+        ctx.fillStyle = color || '#f4f4ec';
+        ctx.fillText(text, x, y);
+    }
+
     drawRedLine(ctx, x0, y0, x1, y1, alpha) {
         const ts = this.tileSize;
         const ax = (x0 + 0.5) * ts, ay = (y0 + 0.5) * ts, bx = (x1 + 0.5) * ts, by = (y1 + 0.5) * ts;
@@ -1231,20 +1533,21 @@ class SalisburyGame {
         const hx = this.hover.x, hy = this.hover.y;
         const target = this.unitAt(hx, hy);
         let ok = false;
-        if (target && target.side !== u.side && this.seen(target)) {
-            ok = Campaign.canShoot(this.map, u, target).ok;
-        } else if (Campaign.inBounds(this.map, hx, hy)) {
-            const fake = { x: hx, y: hy, alive: true, surrendered: false, side: this.enemy };
-            const chk = Campaign.canShoot(this.map, u, fake);
-            ok = chk.ok || chk.reason === 'Alvo inválido.';
-            if (!Campaign.hasLos(this.map, u.x, u.y, hx, hy)) ok = false;
-            if (Campaign.manhattan(u, fake) > Campaign.rangeOf(u)) ok = false;
-        }
+        const visibleTgt = target && target.side !== u.side && this.seen(target);
+        const meters = Campaign.distMeters(u, visibleTgt ? target : { x: hx, y: hy });
+        const los = Campaign.inBounds(this.map, hx, hy) && Campaign.hasLos(this.map, u.x, u.y, hx, hy);
+        const inRange = meters <= Campaign.rangeMeters(u);
+        if (visibleTgt) ok = Campaign.canShoot(this.map, u, target).ok;
+        else if (Campaign.inBounds(this.map, hx, hy)) ok = los && inRange;
+        const mtxt = Campaign.formatMeters(meters);
+        const label = !los ? 'sem visão · ' + mtxt : !inRange ? 'fora de alcance · ' + mtxt + ' (máx. ' + Campaign.rangeMeters(u) + ' m)'
+            : meters > Campaign.effectiveMeters(u) ? 'alvo a ' + mtxt + ' · tiro difícil' : 'alvo a ' + mtxt;
         const color = ok ? 'rgba(40,200,50,ALPHA)' : 'rgba(230,30,20,ALPHA)';
         this.drawDash(ctx, u.px, u.py, hx, hy, color, 0.95);
         const ts = this.tileSize, x = hx * ts + ts / 2, y = hy * ts + ts / 2;
         ctx.fillStyle = ok ? '#28c832' : '#e62014';
         ctx.fillRect(x - 6, y, 4, 1); ctx.fillRect(x + 3, y, 4, 1); ctx.fillRect(x, y - 6, 1, 4); ctx.fillRect(x, y + 3, 1, 4);
+        this.drawMeterLabel(ctx, hx, hy, label, ok ? '#7cf07c' : '#ff7a6a');
     }
 
     drawFlag(ctx, x, y, color) {
@@ -1270,10 +1573,12 @@ class SalisburyGame {
         const hx = this.hover.x, hy = this.hover.y;
         if (!Campaign.inBounds(this.map, hx, hy)) return;
         if (u.dest && u.dest.x === hx && u.dest.y === hy) return;
+        const meters = Campaign.distMeters(u, this.hover);
         if (act === 'smoke') {
-            const ok = Campaign.manhattan(u, this.hover) <= 3 && Campaign.inBounds(this.map, hx, hy);
+            const ok = meters <= Campaign.THROW_RANGE_M && Campaign.inBounds(this.map, hx, hy);
             const color = ok ? 'rgba(180,180,180,ALPHA)' : 'rgba(230,30,20,ALPHA)';
             this.drawDash(ctx, u.px, u.py, hx, hy, color, 0.85);
+            this.drawMeterLabel(ctx, hx, hy, Campaign.formatMeters(meters) + (ok ? '' : ' (máx. ' + Campaign.THROW_RANGE_M + ' m)'), ok ? '#e0e0e0' : '#ff7a6a');
             return;
         }
         const pass = this.map.passable(u, hx, hy);
@@ -1281,7 +1586,13 @@ class SalisburyGame {
         const free = pass && (!occ || occ === u);
         const color = free ? 'rgba(40,200,50,ALPHA)' : 'rgba(230,30,20,ALPHA)';
         this.drawDash(ctx, u.px, u.py, hx, hy, color, 0.85);
-        if (free) this.drawFlag(ctx, hx, hy, '#3cdc3c');
+        if (free) {
+            this.drawFlag(ctx, hx, hy, '#3cdc3c');
+            // distância e tempo estimado na marcha escolhida (andar ~1,4 m/s, correr ~3,5 m/s)
+            const v = Campaign.moveSpeedMps(Object.assign({}, u, { order: act }), Campaign.terrainAt(this.map, u.x, u.y));
+            const eta = v > 0 ? Math.round(meters / v) : 0;
+            this.drawMeterLabel(ctx, hx, hy, Campaign.formatMeters(meters) + ' · ~' + Campaign.formatClock(eta), '#f4f4ec');
+        }
     }
 
     drawSelection(ctx, u) {
@@ -1336,6 +1647,7 @@ class SalisburyGame {
         }
         const phase = document.getElementById('phase');
         if (phase) phase.textContent = this.phase === 'select' ? 'Fase: Escolha de lado' : this.phase === 'briefing' ? 'Fase: Briefing'
+            : this.phase === 'deploy' ? 'Fase: Posicionamento'
             : this.gameOver ? 'Fase: Encerrada' : this.paused ? 'Fase: Pausa' : 'Fase: Combate';
         const mm = document.getElementById('moraleMine'), me = document.getElementById('moraleEnemy');
         if (mm) mm.style.height = Campaign.forceMorale(this.state, this.side) + '%';
